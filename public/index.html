@@ -2,9 +2,17 @@
 <html lang="en" data-theme="dark" data-bg-style="retro-dots" data-card-style="glass">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#08182d" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Bunk-o-Meter" />
   <title>Bunk-o-Meter — Smart Attendance Manager</title>
-  <meta name="description" content="Track lecture and lab attendance, manage your to-do list, and view your Class Rep PDF board." />
+  <meta name="description" content="Track lecture and lab attendance, weekly timetable, assignments, and your Class Rep PDF board." />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
@@ -113,6 +121,7 @@
           </div>
 
           <div class="topbar-actions">
+            <button type="button" id="install-app-btn" class="btn btn-secondary btn-xs install-btn" hidden>Install App</button>
             <span id="sync-indicator" class="sync-indicator" aria-live="polite">
               <span class="sync-dot" aria-hidden="true"></span>
               <span class="sync-label">Synced</span>
@@ -132,7 +141,7 @@
           <button type="button" class="jump-pill" data-jump="section-timetable">Timetable</button>
           <button type="button" class="jump-pill" data-jump="section-subjects">Subjects</button>
           <button type="button" class="jump-pill" data-jump="section-todos">Notes</button>
-          <button type="button" class="jump-pill" data-jump="section-cr">CR Board</button>
+          <button type="button" class="jump-pill" data-jump="section-cr">CR Board<span id="jump-cr-dot" class="unread-dot-inline" hidden></span></button>
         </div>
       </nav>
 
@@ -140,6 +149,24 @@
         <div id="sections-container" class="sections-stack"></div>
       </main>
     </div>
+
+    <nav id="mobile-nav" class="mobile-nav" aria-label="Quick mobile navigation">
+      <button type="button" class="mobile-nav-btn active" data-jump="section-overview">
+        <span>Overview</span>
+      </button>
+      <button type="button" class="mobile-nav-btn" data-jump="section-timetable">
+        <span>Schedule</span>
+      </button>
+      <button type="button" class="mobile-nav-btn" data-jump="section-subjects">
+        <span>Subjects</span>
+      </button>
+      <button type="button" class="mobile-nav-btn" data-jump="section-todos">
+        <span>Deadlines</span>
+      </button>
+      <button type="button" class="mobile-nav-btn" data-jump="section-cr">
+        <span>CR Board<span id="mob-cr-dot" class="unread-dot-inline" hidden></span></span>
+      </button>
+    </nav>
   </div>
 
   <!-- ==================== Profile Modal ==================== -->
@@ -179,6 +206,13 @@
           <span class="field-label">Default Target %</span>
           <input type="number" id="prof-target" class="field-input" min="0" max="100" />
         </label>
+        <div class="reminder-pref-row">
+          <div>
+            <div class="field-label">Deadline Reminders</div>
+            <div id="reminder-status-text" class="overview-sub" style="margin-top:2px;">Get notified when assignments or exams are due soon.</div>
+          </div>
+          <button type="button" id="enable-reminders-btn" class="btn btn-secondary btn-xs">Enable</button>
+        </div>
         <div class="modal-actions">
           <button type="button" id="logout-btn" class="btn btn-outline-danger btn-sm">Log Out</button>
           <button type="submit" class="btn btn-primary btn-sm">Save Profile</button>
@@ -231,6 +265,7 @@
       </div>
       <div id="cr-note-error" class="auth-error" hidden></div>
       <form id="cr-note-form" class="auth-form">
+        <input type="hidden" id="cr-edit-id" />
         <label class="field-group">
           <span class="field-label">Title</span>
           <input type="text" id="cr-title" class="field-input" required maxlength="120" placeholder="Unit 3 Lecture Slides" />
@@ -241,15 +276,19 @@
             <input type="text" id="cr-tag" class="field-input" maxlength="32" value="General" />
           </label>
           <label class="field-group">
-            <span class="field-label">Reference Link (optional)</span>
-            <input type="url" id="cr-link" class="field-input" placeholder="https://..." />
+            <span class="field-label">Due Date (optional)</span>
+            <input type="date" id="cr-due" class="field-input" />
           </label>
         </div>
+        <label class="field-group">
+          <span class="field-label">Reference Link (optional)</span>
+          <input type="url" id="cr-link" class="field-input" placeholder="https://..." />
+        </label>
         <label class="field-group">
           <span class="field-label">Message</span>
           <textarea id="cr-body" class="field-textarea" maxlength="4000" placeholder="Important notes for the class..."></textarea>
         </label>
-        <label class="field-group">
+        <label id="cr-pdf-group" class="field-group">
           <span class="field-label">Attach PDF (optional, max 15 MB)</span>
           <input type="file" id="cr-pdf" class="field-input" accept="application/pdf,.pdf" />
         </label>
@@ -344,6 +383,111 @@
       </div>
       <iframe id="pdf-preview-frame" class="pdf-frame" title="PDF document preview"></iframe>
     </div>
+  </div>
+
+  <!-- ==================== Add Session Modal ==================== -->
+  <div id="add-session-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="add-session-title">
+      <div class="modal-head">
+        <h2 id="add-session-title" class="modal-title">Add Session Type</h2>
+        <button type="button" class="btn btn-secondary btn-xs" data-close-modal="add-session-modal">Close</button>
+      </div>
+      <form id="add-session-form" class="auth-form">
+        <input type="hidden" id="add-ses-sub-id" />
+        <label class="field-group">
+          <span class="field-label">Session Type</span>
+          <input type="text" id="add-ses-type" class="field-input" required maxlength="40" list="session-type-presets" placeholder="Tutorial, Lab, Practical..." />
+          <datalist id="session-type-presets">
+            <option value="Lecture"></option>
+            <option value="Lab"></option>
+            <option value="Tutorial"></option>
+            <option value="Practical"></option>
+            <option value="Seminar"></option>
+          </datalist>
+        </label>
+        <label class="field-group">
+          <span class="field-label">Weight (default 1)</span>
+          <input type="number" id="add-ses-weight" class="field-input" min="0" max="10" step="0.5" value="1" required />
+        </label>
+        <div class="modal-actions">
+          <button type="submit" class="btn btn-primary btn-sm">Add Session</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== Edit Note / Deadline Modal ==================== -->
+  <div id="edit-todo-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="edit-todo-title">
+      <div class="modal-head">
+        <h2 id="edit-todo-title" class="modal-title">Edit Task / Deadline</h2>
+        <button type="button" class="btn btn-secondary btn-xs" data-close-modal="edit-todo-modal">Close</button>
+      </div>
+      <form id="edit-todo-form" class="auth-form">
+        <input type="hidden" id="edit-todo-id" />
+        <label class="field-group">
+          <span class="field-label">Title</span>
+          <input type="text" id="edit-todo-text" class="field-input" required maxlength="300" />
+        </label>
+        <div class="field-row">
+          <label class="field-group">
+            <span class="field-label">Type</span>
+            <select id="edit-todo-kind" class="field-select">
+              <option value="task">Task</option>
+              <option value="assignment">Assignment</option>
+              <option value="exam">Exam</option>
+              <option value="note">Note</option>
+            </select>
+          </label>
+          <label class="field-group">
+            <span class="field-label">Priority</span>
+            <select id="edit-todo-priority" class="field-select">
+              <option value="low">Low</option>
+              <option value="normal">Normal</option>
+              <option value="high">High</option>
+            </select>
+          </label>
+        </div>
+        <div class="field-row">
+          <label class="field-group">
+            <span class="field-label">Subject Tag (optional)</span>
+            <input type="text" id="edit-todo-tag" class="field-input" maxlength="32" list="subject-tag-options" placeholder="e.g. CS301" />
+          </label>
+          <label class="field-group">
+            <span class="field-label">Due Date (optional)</span>
+            <input type="date" id="edit-todo-due" class="field-input" />
+          </label>
+        </div>
+        <div class="modal-actions">
+          <button type="submit" class="btn btn-primary btn-sm">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== iOS Install Instructions Modal ==================== -->
+  <div id="ios-install-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="ios-install-title">
+      <div class="modal-head">
+        <h2 id="ios-install-title" class="modal-title">Add to Home Screen</h2>
+        <button type="button" class="btn btn-secondary btn-xs" data-close-modal="ios-install-modal">Close</button>
+      </div>
+      <p class="overview-sub" style="margin:0 0 10px;line-height:1.6;">
+        1. Tap the <strong>Share</strong> button in your Safari toolbar.<br />
+        2. Scroll down and choose <strong>Add to Home Screen</strong>.<br />
+        3. Tap <strong>Add</strong> to launch Bunk-o-Meter like an app.
+      </p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-primary btn-sm" data-close-modal="ios-install-modal">Got it</button>
+      </div>
+    </div>
+  </div>
+
+  <datalist id="subject-tag-options"></datalist>
+
+  <div id="offline-banner" class="offline-banner" hidden>
+    <span class="offline-dot" aria-hidden="true"></span>
+    <span>Offline — showing cached shell. Changes sync when back online.</span>
   </div>
 
   <div id="toast-container" class="toast-container" aria-live="polite"></div>

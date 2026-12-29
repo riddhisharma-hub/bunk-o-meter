@@ -45,10 +45,13 @@
     selectedDay: getTodayDayIndex(),
     subjectFilter: "all",
     subjectSearch: "",
+    todoFilter: "all",
     crSearch: "",
     crTagFilter: "All",
     sectionObserver: null,
-    uploadPreviewUrl: null
+    uploadPreviewUrl: null,
+    deferredInstallPrompt: null,
+    crLastSeenIso: ""
   };
 
   /* ==================== API Helper ==================== */
@@ -222,12 +225,117 @@
     return { attended, total, pct, subjectCount: subjects.length, safeCount, cautionCount, atRisk };
   }
 
-  function toast(message, isError = false) {
+  function daysUntil(dateStr) {
+    if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+    const [y, m, d] = dateStr.split("-").map(Number);
+    const target = new Date(y, m - 1, d);
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    return Math.round((target - today) / (1000 * 60 * 60 * 24));
+  }
+
+  function formatDueBadge(dateStr, isDone = false) {
+    if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+    const diff = daysUntil(dateStr);
+    const [y, m, d] = dateStr.split("-").map(Number);
+    const nice = new Date(y, m - 1, d).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    if (isDone) return { text: `Due ${nice}`, cls: "badge-neutral" };
+    if (diff === null) return { text: `Due ${nice}`, cls: "badge-neutral" };
+    if (diff < 0) return { text: `Overdue (${Math.abs(diff)}d)`, cls: "badge-due-overdue" };
+    if (diff === 0) return { text: "Due today", cls: "badge-due-overdue" };
+    if (diff === 1) return { text: "Due tomorrow", cls: "badge-due-soon" };
+    if (diff <= 3) return { text: `Due in ${diff}d`, cls: "badge-due-soon" };
+    return { text: `Due ${nice}`, cls: "badge-neutral" };
+  }
+
+  function getCrLastSeenKey() {
+    return `bunkometer_cr_last_seen_${state.user?.id || "anon"}`;
+  }
+
+  function loadCrLastSeen() {
+    try {
+      state.crLastSeenIso = localStorage.getItem(getCrLastSeenKey()) || "";
+    } catch {
+      state.crLastSeenIso = "";
+    }
+  }
+
+  function isCrNoteUnread(note) {
+    if (!note) return false;
+    const stamp = note.updatedAt || note.createdAt || "";
+    if (!stamp) return false;
+    if (!state.crLastSeenIso) return true;
+    return stamp > state.crLastSeenIso;
+  }
+
+  function countUnreadCrNotes() {
+    const notes = state.crBoard?.notes || [];
+    return notes.filter((n) => isCrNoteUnread(n)).length;
+  }
+
+  function updateUnreadDots() {
+    const hasUnread = countUnreadCrNotes() > 0;
+    const jDot = document.getElementById("jump-cr-dot");
+    const mDot = document.getElementById("mob-cr-dot");
+    if (jDot) jDot.hidden = !hasUnread;
+    if (mDot) mDot.hidden = !hasUnread;
+  }
+
+  function markCrBoardSeen() {
+    const notes = state.crBoard?.notes || [];
+    let latest = new Date().toISOString();
+    for (const n of notes) {
+      const stamp = n.updatedAt || n.createdAt || "";
+      if (stamp > latest) latest = stamp;
+    }
+    state.crLastSeenIso = latest;
+    try {
+      localStorage.setItem(getCrLastSeenKey(), latest);
+    } catch {}
+    updateUnreadDots();
+  }
+
+  function refreshSubjectTagDatalist() {
+    const dl = document.getElementById("subject-tag-options");
+    if (!dl) return;
+    dl.replaceChildren();
+    const subjects = state.user?.semesterData?.subjects || [];
+    const seen = new Set();
+    for (const s of subjects) {
+      const tag = String(s.code || s.name || "").trim();
+      if (!tag || seen.has(tag)) continue;
+      seen.add(tag);
+      const opt = document.createElement("option");
+      opt.value = tag;
+      dl.appendChild(opt);
+    }
+  }
+
+  function toast(message, isError = false, actionLabel = "", onAction = null) {
     const host = document.getElementById("toast-container");
     if (!host) return;
-    const node = el("div", { class: `toast${isError ? " error" : ""}`, text: message });
+    const node = el("div", { class: `toast${isError ? " error" : ""}` }, [
+      el("span", { text: message })
+    ]);
+    let dismissed = false;
+    const remove = () => {
+      if (dismissed) return;
+      dismissed = true;
+      node.remove();
+    };
+    if (actionLabel && typeof onAction === "function") {
+      node.appendChild(el("button", {
+        type: "button",
+        class: "toast-action",
+        text: actionLabel,
+        onClick: () => {
+          onAction();
+          remove();
+        }
+      }));
+    }
     host.appendChild(node);
-    setTimeout(() => node.remove(), 3200);
+    setTimeout(remove, actionLabel ? 7000 : 3200);
   }
 
   function openModal(id) {
@@ -419,6 +527,14 @@
     const pctDisplay = overall.total > 0 ? `${overall.pct.toFixed(1)}%` : "—";
     const roleLabel = state.user.role === "cr" ? "CR" : "Student";
 
+    const unreadCr = countUnreadCrNotes();
+    const openDeadlines = (state.user.semesterData?.personalNotes || []).filter((n) => {
+      if (n.done || !n.dueDate) return false;
+      const d = daysUntil(n.dueDate);
+      return d !== null && d <= 2;
+    }).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+    const hasOverdue = openDeadlines.some((n) => (daysUntil(n.dueDate) ?? 1) < 0);
+
     return el("section", { id: "section-overview", class: "desk-section" }, [
       el("div", { class: "section-head" }, [
         el("h2", { class: "section-title", text: "Semester Overview" })
@@ -447,10 +563,28 @@
           el("div", { class: "kpi-value", text: String(notesList.length) }),
           el("div", {
             class: "kpi-hint",
-            text: `CR: ${crName} • ${attachmentCount} attachment${attachmentCount === 1 ? "" : "s"}`
+            text: `CR: ${crName} • ${attachmentCount} attachment${attachmentCount === 1 ? "" : "s"}${unreadCr > 0 ? ` • ${unreadCr} new` : ""}`
           })
         ])
-      ])
+      ]),
+      openDeadlines.length > 0
+        ? el("div", { class: `deadline-banner${hasOverdue ? " urgent" : ""}` }, [
+            el("span", {
+              text: hasOverdue
+                ? `${openDeadlines.length} urgent deadline${openDeadlines.length === 1 ? "" : "s"} — next: ${openDeadlines[0].text}`
+                : `Upcoming soon (${openDeadlines.length}): ${openDeadlines[0].text}`
+            }),
+            el("button", {
+              type: "button",
+              class: "btn btn-secondary btn-xs",
+              text: "View Deadlines",
+              onClick: () => {
+                const target = document.getElementById("section-todos");
+                if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+              }
+            })
+          ])
+        : null
     ]);
   }
 
@@ -898,17 +1032,71 @@
             }),
             el("button", {
               type: "button",
+              class: "btn btn-secondary btn-xs",
+              title: `Reset attendance counts for ${sub.name}`,
+              text: "Reset",
+              onClick: () => {
+                const prevCounts = (sub.sessions || []).map((s) => ({
+                  id: s.id,
+                  attended: Number(s.attended) || 0,
+                  total: Number(s.total) || 0
+                }));
+                const prevLogs = (state.user.semesterData.attendanceLog || [])
+                  .filter((e) => e.subjectId === sub.id);
+                for (const s of sub.sessions || []) {
+                  s.attended = 0;
+                  s.total = 0;
+                }
+                state.user.semesterData.attendanceLog = (state.user.semesterData.attendanceLog || [])
+                  .filter((e) => e.subjectId !== sub.id);
+                renderDashboard();
+                scheduleSave();
+                toast(`Reset ${sub.name}`, false, "Undo", () => {
+                  const targetSub = state.user.semesterData.subjects.find((s) => s.id === sub.id);
+                  if (!targetSub) return;
+                  for (const snap of prevCounts) {
+                    const ses = (targetSub.sessions || []).find((x) => x.id === snap.id);
+                    if (ses) {
+                      ses.attended = snap.attended;
+                      ses.total = snap.total;
+                    }
+                  }
+                  state.user.semesterData.attendanceLog = [
+                    ...prevLogs,
+                    ...(state.user.semesterData.attendanceLog || [])
+                  ].slice(0, 400);
+                  renderDashboard();
+                  scheduleSave();
+                });
+              }
+            }),
+            el("button", {
+              type: "button",
               class: "icon-pill danger",
               title: "Delete subject",
               "aria-label": `Delete ${sub.name}`,
               text: "×",
               onClick: () => {
+                const removedCopy = JSON.parse(JSON.stringify(sub));
+                const removedIdx = allSubjects.indexOf(sub);
+                const removedLogs = (state.user.semesterData.attendanceLog || [])
+                  .filter((e) => e.subjectId === sub.id);
                 state.user.semesterData.subjects = allSubjects.filter((s) => s.id !== sub.id);
                 state.user.semesterData.attendanceLog = (state.user.semesterData.attendanceLog || [])
                   .filter((e) => e.subjectId !== sub.id);
                 renderDashboard();
                 scheduleSave();
-                toast(`Removed ${sub.name}`);
+                toast(`Removed ${sub.name}`, false, "Undo", () => {
+                  const list = state.user.semesterData.subjects;
+                  const insertAt = Math.min(Math.max(0, removedIdx), list.length);
+                  list.splice(insertAt, 0, removedCopy);
+                  state.user.semesterData.attendanceLog = [
+                    ...removedLogs,
+                    ...(state.user.semesterData.attendanceLog || [])
+                  ].slice(0, 400);
+                  renderDashboard();
+                  scheduleSave();
+                });
               }
             })
           ]),
@@ -938,7 +1126,18 @@
                 })
               ])
             : null,
-          sessionsPanel
+          sessionsPanel,
+          el("button", {
+            type: "button",
+            class: "add-session-btn",
+            text: "+ Add Session Type",
+            onClick: () => {
+              document.getElementById("add-ses-sub-id").value = sub.id;
+              document.getElementById("add-ses-type").value = "";
+              document.getElementById("add-ses-weight").value = "1";
+              openModal("add-session-modal");
+            }
+          })
         ]));
       }
     }
@@ -968,17 +1167,50 @@
     ]);
   }
 
+  function openEditTodoModal(note) {
+    document.getElementById("edit-todo-id").value = note.id;
+    document.getElementById("edit-todo-text").value = note.text || "";
+    document.getElementById("edit-todo-kind").value = note.kind || "task";
+    document.getElementById("edit-todo-priority").value = note.priority || "normal";
+    document.getElementById("edit-todo-tag").value = note.subjectTag || "";
+    document.getElementById("edit-todo-due").value = note.dueDate || "";
+    openModal("edit-todo-modal");
+  }
+
   function renderTodosSection() {
     const notes = state.user.semesterData.personalNotes || [];
     const input = el("input", {
       type: "text",
       class: "field-input",
       maxlength: "300",
-      placeholder: "Add a quick note or assignment to-do..."
+      placeholder: "Add a task, assignment deadline, or exam..."
+    });
+    const kindSelect = el("select", { class: "field-select", "aria-label": "Item type" }, [
+      el("option", { value: "task", text: "Task" }),
+      el("option", { value: "assignment", text: "Assignment" }),
+      el("option", { value: "exam", text: "Exam" }),
+      el("option", { value: "note", text: "Note" })
+    ]);
+    const prioritySelect = el("select", { class: "field-select", "aria-label": "Priority" }, [
+      el("option", { value: "normal", text: "Normal Priority" }),
+      el("option", { value: "high", text: "High Priority" }),
+      el("option", { value: "low", text: "Low Priority" })
+    ]);
+    const tagInput = el("input", {
+      type: "text",
+      class: "field-input",
+      maxlength: "32",
+      list: "subject-tag-options",
+      placeholder: "Subject tag (optional)"
+    });
+    const dueInput = el("input", {
+      type: "date",
+      class: "field-input",
+      "aria-label": "Due date"
     });
 
     const form = el("form", {
-      class: "todo-form",
+      class: "todo-form-rich",
       onSubmit: (e) => {
         e.preventDefault();
         const text = input.value.trim();
@@ -987,43 +1219,134 @@
           id: uid("todo"),
           text,
           done: false,
+          kind: kindSelect.value || "task",
+          priority: prioritySelect.value || "normal",
+          subjectTag: tagInput.value.trim().slice(0, 32),
+          dueDate: dueInput.value || "",
           createdAt: new Date().toISOString()
         });
         input.value = "";
+        tagInput.value = "";
+        dueInput.value = "";
         renderDashboard();
         scheduleSave();
       }
     }, [
-      input,
-      el("button", { type: "submit", class: "btn btn-primary btn-sm", text: "Add" })
+      el("div", { class: "todo-input-row" }, [
+        input,
+        el("button", { type: "submit", class: "btn btn-primary btn-sm", text: "Add" })
+      ]),
+      el("div", { class: "todo-controls-row" }, [
+        kindSelect,
+        prioritySelect,
+        tagInput,
+        dueInput
+      ])
     ]);
+
+    const filters = [
+      { id: "all", label: "All" },
+      { id: "open", label: "Open" },
+      { id: "soon", label: "Due Soon" },
+      { id: "exam", label: "Exams" },
+      { id: "done", label: "Done" }
+    ];
+    const filterBar = el("div", { class: "todo-filter-bar" });
+    for (const f of filters) {
+      filterBar.appendChild(el("button", {
+        type: "button",
+        class: `tag-chip${state.todoFilter === f.id ? " active" : ""}`,
+        text: f.label,
+        onClick: () => {
+          state.todoFilter = f.id;
+          renderDashboard();
+        }
+      }));
+    }
+
+    const prioRank = { high: 0, normal: 1, low: 2 };
+    const filteredNotes = notes.filter((n) => {
+      if (state.todoFilter === "open") return !n.done;
+      if (state.todoFilter === "done") return Boolean(n.done);
+      if (state.todoFilter === "exam") return n.kind === "exam";
+      if (state.todoFilter === "soon") {
+        if (n.done || !n.dueDate) return false;
+        const d = daysUntil(n.dueDate);
+        return d !== null && d <= 7;
+      }
+      return true;
+    }).sort((a, b) => {
+      if (Boolean(a.done) !== Boolean(b.done)) return a.done ? 1 : -1;
+      const aDue = a.dueDate || "9999-12-31";
+      const bDue = b.dueDate || "9999-12-31";
+      if (aDue !== bDue) return aDue.localeCompare(bDue);
+      return (prioRank[a.priority] ?? 1) - (prioRank[b.priority] ?? 1);
+    });
 
     const list = el("ul", { class: "todo-list" });
     if (notes.length === 0) {
-      list.appendChild(el("li", { class: "empty-state", text: "No notes or tasks yet." }));
+      list.appendChild(el("li", { class: "empty-state", text: "No notes, assignments, or exams yet." }));
+    } else if (filteredNotes.length === 0) {
+      list.appendChild(el("li", { class: "empty-state", text: "No items match this filter." }));
     } else {
-      for (const note of notes) {
+      for (const note of filteredNotes) {
         const cb = el("input", { type: "checkbox", checked: note.done });
         cb.addEventListener("change", () => {
           note.done = cb.checked;
           renderDashboard();
           scheduleSave();
         });
-        list.appendChild(el("li", { class: `todo-item${note.done ? " done" : ""}` }, [
-          el("label", { class: "todo-label" }, [
-            cb,
-            el("span", { class: "todo-text", text: note.text })
+
+        const badges = [];
+        if (note.kind === "assignment") badges.push(el("span", { class: "badge badge-assign", text: "Assignment" }));
+        else if (note.kind === "exam") badges.push(el("span", { class: "badge badge-exam", text: "Exam" }));
+        else if (note.kind === "note") badges.push(el("span", { class: "badge badge-neutral", text: "Note" }));
+
+        if (note.priority === "high") {
+          badges.push(el("span", { class: "badge badge-priority-high", text: "High" }));
+        }
+        if (note.subjectTag) {
+          badges.push(el("span", { class: "badge badge-neutral", text: note.subjectTag }));
+        }
+        const dueBadge = formatDueBadge(note.dueDate, note.done);
+        if (dueBadge) {
+          badges.push(el("span", { class: `badge ${dueBadge.cls}`, text: dueBadge.text }));
+        }
+
+        list.appendChild(el("li", { class: `todo-item-rich${note.done ? " done" : ""}` }, [
+          el("div", { class: "todo-main-col" }, [
+            el("label", { class: "todo-label" }, [
+              cb,
+              el("span", { class: "todo-text", text: note.text })
+            ]),
+            badges.length > 0 ? el("div", { class: "todo-badges" }, badges) : null
           ]),
-          el("button", {
-            type: "button",
-            class: "btn btn-outline-danger btn-xs",
-            text: "Delete",
-            onClick: () => {
-              state.user.semesterData.personalNotes = notes.filter((n) => n.id !== note.id);
-              renderDashboard();
-              scheduleSave();
-            }
-          })
+          el("div", { class: "todo-actions" }, [
+            el("button", {
+              type: "button",
+              class: "btn btn-secondary btn-xs",
+              text: "Edit",
+              onClick: () => openEditTodoModal(note)
+            }),
+            el("button", {
+              type: "button",
+              class: "btn btn-outline-danger btn-xs",
+              text: "Delete",
+              onClick: () => {
+                const removedCopy = { ...note };
+                const idx = notes.indexOf(note);
+                state.user.semesterData.personalNotes = notes.filter((n) => n.id !== note.id);
+                renderDashboard();
+                scheduleSave();
+                toast("Removed item", false, "Undo", () => {
+                  const arr = state.user.semesterData.personalNotes;
+                  arr.splice(Math.min(Math.max(0, idx), arr.length), 0, removedCopy);
+                  renderDashboard();
+                  scheduleSave();
+                });
+              }
+            })
+          ])
         ]));
       }
     }
@@ -1031,7 +1354,7 @@
     const doneCount = notes.filter((n) => n.done).length;
     return el("section", { id: "section-todos", class: "card desk-section" }, [
       el("div", { class: "section-head" }, [
-        el("h2", { class: "section-title", text: "Notes & To-Do List" }),
+        el("h2", { class: "section-title", text: "Notes, Assignments & Exams" }),
         doneCount > 0
           ? el("button", {
               type: "button",
@@ -1046,6 +1369,7 @@
           : null
       ]),
       form,
+      notes.length > 0 ? filterBar : null,
       list
     ]);
   }
@@ -1061,15 +1385,46 @@
     openModal("pdf-preview-modal");
   }
 
+  function openCrNoteModal(existing = null) {
+    document.getElementById("cr-note-form").reset();
+    const err = document.getElementById("cr-note-error");
+    err.hidden = true;
+    err.textContent = "";
+    const isEdit = Boolean(existing);
+    document.getElementById("cr-note-modal-title").textContent = isEdit ? "Edit Class Rep Note" : "Post Class Rep Note";
+    document.getElementById("cr-edit-id").value = isEdit ? existing.id : "";
+    document.getElementById("cr-title").value = isEdit ? (existing.title || "") : "";
+    document.getElementById("cr-tag").value = isEdit ? (existing.subjectTag || "General") : "General";
+    document.getElementById("cr-due").value = isEdit ? (existing.dueDate || "") : "";
+    document.getElementById("cr-link").value = isEdit ? (existing.linkUrl || "") : "";
+    document.getElementById("cr-body").value = isEdit ? (existing.body || "") : "";
+    document.getElementById("cr-pin").checked = isEdit ? Boolean(existing.pinned) : false;
+    document.getElementById("cr-pdf-group").hidden = isEdit;
+    document.getElementById("cr-submit-btn").textContent = isEdit ? "Save Changes" : "Publish Note";
+    openModal("cr-note-modal");
+  }
+
   function renderCrBoardSection() {
     const board = state.crBoard || { title: "Class Rep Board", currentCr: null, notes: [] };
     const allNotes = Array.isArray(board.notes) ? board.notes : [];
     const isCr = state.user.role === "cr";
+    const unreadCount = countUnreadCrNotes();
     const crLabel = board.currentCr
       ? `Managed by ${board.currentCr.name} (${board.currentCr.rollNo})`
       : "No Class Representative assigned yet.";
 
     const actions = [];
+    if (unreadCount > 0) {
+      actions.push(el("button", {
+        type: "button",
+        class: "btn btn-secondary btn-sm",
+        text: `Mark read (${unreadCount})`,
+        onClick: () => {
+          markCrBoardSeen();
+          renderDashboard();
+        }
+      }));
+    }
     if (isCr) {
       actions.push(el("button", {
         type: "button",
@@ -1087,13 +1442,7 @@
         type: "button",
         class: "btn btn-primary btn-sm",
         text: "+ Post Note / PDF",
-        onClick: () => {
-          document.getElementById("cr-note-form").reset();
-          const err = document.getElementById("cr-note-error");
-          err.hidden = true;
-          err.textContent = "";
-          openModal("cr-note-modal");
-        }
+        onClick: () => openCrNoteModal(null)
       }));
     }
 
@@ -1127,6 +1476,10 @@
       }
 
       for (const n of filtered) {
+        const unread = isCrNoteUnread(n);
+        const dueBadge = formatDueBadge(n.dueDate, false);
+        const wasEdited = Boolean(n.updatedAt && n.createdAt && n.updatedAt !== n.createdAt);
+
         const cardActions = [];
         if (n.pdfId) {
           cardActions.push(el("button", {
@@ -1151,6 +1504,12 @@
           }));
         }
         if (isCr) {
+          cardActions.push(el("button", {
+            type: "button",
+            class: "btn btn-secondary btn-xs",
+            text: "Edit",
+            onClick: () => openCrNoteModal(n)
+          }));
           cardActions.push(el("button", {
             type: "button",
             class: "btn btn-secondary btn-xs",
@@ -1187,8 +1546,11 @@
 
         notesWrap.appendChild(el("article", { class: `cr-note-card${n.pinned ? " pinned" : ""}` }, [
           el("div", { style: "display:flex;align-items:center;gap:6px;flex-wrap:wrap;" }, [
+            unread ? el("span", { class: "unread-dot", title: "New or updated" }) : null,
             el("span", { class: "badge badge-neutral", text: n.subjectTag || "General" }),
-            n.pinned ? el("span", { class: "badge badge-safe", text: "PINNED" }) : null
+            n.pinned ? el("span", { class: "badge badge-safe", text: "PINNED" }) : null,
+            dueBadge ? el("span", { class: `badge ${dueBadge.cls}`, text: dueBadge.text }) : null,
+            wasEdited ? el("span", { class: "edited-tag", text: "Edited" }) : null
           ]),
           el("h3", { class: "cr-note-title", text: n.title }),
           n.body ? el("p", { class: "cr-note-body", text: n.body }) : null,
@@ -1239,11 +1601,11 @@
       state.sectionObserver = null;
     }
     const sections = Array.from(document.querySelectorAll(".desk-section"));
-    const pills = Array.from(document.querySelectorAll(".jump-pill"));
-    if (sections.length === 0 || pills.length === 0 || typeof IntersectionObserver !== "function") return;
+    const navButtons = Array.from(document.querySelectorAll("[data-jump]"));
+    if (sections.length === 0 || navButtons.length === 0 || typeof IntersectionObserver !== "function") return;
 
     const setActive = (id) => {
-      for (const p of pills) {
+      for (const p of navButtons) {
         p.classList.toggle("active", p.getAttribute("data-jump") === id);
       }
     };
@@ -1265,6 +1627,8 @@
     ensureCollections();
     applyUiTheme();
     renderHeader();
+    refreshSubjectTagDatalist();
+    updateUnreadDots();
 
     const container = document.getElementById("sections-container");
     container.replaceChildren(
@@ -1327,7 +1691,53 @@
     document.getElementById("prof-dept").value = state.user.department || "";
     document.getElementById("prof-sem").value = state.user.semester || "";
     document.getElementById("prof-target").value = state.user.defaultTargetPct ?? 75;
+    updateReminderUi();
     openModal("profile-modal");
+  }
+
+  function updateReminderUi() {
+    const btn = document.getElementById("enable-reminders-btn");
+    const txt = document.getElementById("reminder-status-text");
+    if (!btn || !txt) return;
+    if (typeof Notification === "undefined") {
+      btn.disabled = true;
+      btn.textContent = "Unavailable";
+      txt.textContent = "Notifications are not supported in this browser.";
+      return;
+    }
+    if (Notification.permission === "granted") {
+      btn.disabled = true;
+      btn.textContent = "Enabled";
+      txt.textContent = "Reminders are enabled for due-today assignments & exams.";
+    } else if (Notification.permission === "denied") {
+      btn.disabled = true;
+      btn.textContent = "Blocked";
+      txt.textContent = "Enable notifications in your browser settings to receive alerts.";
+    } else {
+      btn.disabled = false;
+      btn.textContent = "Enable";
+      txt.textContent = "Get notified when assignments or exams are due today.";
+    }
+  }
+
+  function checkDueDeadlineNotification() {
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+    const today = getTodayDateStr();
+    const flagKey = `bunkometer_reminded_${today}_${state.user?.id || "anon"}`;
+    try {
+      if (localStorage.getItem(flagKey) === "1") return;
+    } catch {}
+    const dueToday = (state.user?.semesterData?.personalNotes || []).filter((n) => !n.done && n.dueDate === today);
+    if (dueToday.length === 0) return;
+    try {
+      new Notification("Bunk-o-Meter Deadline Reminder", {
+        body: dueToday.length === 1
+          ? `Due today: ${dueToday[0].text}`
+          : `${dueToday.length} items due today, including ${dueToday[0].text}`,
+        icon: "/pwa-192x192.png"
+      });
+      localStorage.setItem(flagKey, "1");
+    } catch {}
   }
 
   /* ==================== View Switching ==================== */
@@ -1349,23 +1759,93 @@
     if (payload.crBoard) state.crBoard = payload.crBoard;
     if (payload.classTimetable) state.classTimetable = payload.classTimetable;
     state.selectedDay = getTodayDayIndex();
+    loadCrLastSeen();
     document.getElementById("auth-view").hidden = true;
     document.getElementById("app-view").hidden = false;
     renderDashboard();
+    checkDueDeadlineNotification();
+  }
+
+  /* ==================== PWA Setup ==================== */
+  function setupPwa() {
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+
+    const offlineBanner = document.getElementById("offline-banner");
+    const syncOnline = () => {
+      if (offlineBanner) offlineBanner.hidden = navigator.onLine;
+    };
+    window.addEventListener("online", syncOnline);
+    window.addEventListener("offline", syncOnline);
+    syncOnline();
+
+    const installBtn = document.getElementById("install-app-btn");
+    const isStandalone = window.matchMedia("(display-mode: standalone)").matches
+      || window.navigator.standalone === true;
+    const isIOS = /iphone|ipad|ipod/i.test(window.navigator.userAgent || "");
+
+    if (installBtn && !isStandalone) {
+      if (isIOS) {
+        installBtn.hidden = false;
+      }
+      window.addEventListener("beforeinstallprompt", (e) => {
+        e.preventDefault();
+        state.deferredInstallPrompt = e;
+        installBtn.hidden = false;
+      });
+      window.addEventListener("appinstalled", () => {
+        state.deferredInstallPrompt = null;
+        installBtn.hidden = true;
+        toast("Bunk-o-Meter installed!");
+      });
+      installBtn.addEventListener("click", async () => {
+        if (state.deferredInstallPrompt) {
+          await state.deferredInstallPrompt.prompt();
+          const { outcome } = await state.deferredInstallPrompt.userChoice;
+          if (outcome === "accepted") {
+            installBtn.hidden = true;
+            state.deferredInstallPrompt = null;
+          }
+        } else if (isIOS) {
+          openModal("ios-install-modal");
+        }
+      });
+    }
   }
 
   /* ==================== Event Bindings ==================== */
   function bindEvents() {
-    // Sticky jump bar clicks
-    document.querySelectorAll(".jump-pill").forEach((pill) => {
-      pill.addEventListener("click", () => {
-        const targetId = pill.getAttribute("data-jump");
+    // Sticky jump bar & mobile bottom nav clicks
+    document.querySelectorAll("[data-jump]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const targetId = btn.getAttribute("data-jump");
         const target = targetId ? document.getElementById(targetId) : null;
         if (!target) return;
-        document.querySelectorAll(".jump-pill").forEach((p) => p.classList.toggle("active", p === pill));
+        document.querySelectorAll("[data-jump]").forEach((p) => p.classList.toggle("active", p.getAttribute("data-jump") === targetId));
+        if (targetId === "section-cr" && countUnreadCrNotes() > 0) {
+          markCrBoardSeen();
+          renderDashboard();
+        }
         target.scrollIntoView({ behavior: "smooth", block: "start" });
       });
     });
+
+    // Enable browser reminders (only on explicit user click)
+    const remBtn = document.getElementById("enable-reminders-btn");
+    if (remBtn) {
+      remBtn.addEventListener("click", async () => {
+        if (typeof Notification === "undefined") return;
+        try {
+          const perm = await Notification.requestPermission();
+          updateReminderUi();
+          if (perm === "granted") {
+            toast("Deadline reminders enabled");
+            checkDueDeadlineNotification();
+          }
+        } catch {}
+      });
+    }
 
     // Close modal buttons & backdrop
     document.querySelectorAll("[data-close-modal]").forEach((btn) => {
@@ -1501,10 +1981,26 @@
     document.getElementById("sub-delete-btn").addEventListener("click", () => {
       const id = document.getElementById("sub-id").value;
       if (!id) return;
-      state.user.semesterData.subjects = state.user.semesterData.subjects.filter((s) => s.id !== id);
+      const list = state.user.semesterData.subjects;
+      const idx = list.findIndex((s) => s.id === id);
+      if (idx === -1) return;
+      const removedCopy = JSON.parse(JSON.stringify(list[idx]));
+      const removedLogs = (state.user.semesterData.attendanceLog || []).filter((e) => e.subjectId === id);
+      state.user.semesterData.subjects = list.filter((s) => s.id !== id);
+      state.user.semesterData.attendanceLog = (state.user.semesterData.attendanceLog || []).filter((e) => e.subjectId !== id);
       closeModal("subject-modal");
       renderDashboard();
       scheduleSave();
+      toast(`Removed ${removedCopy.name}`, false, "Undo", () => {
+        const arr = state.user.semesterData.subjects;
+        arr.splice(Math.min(Math.max(0, idx), arr.length), 0, removedCopy);
+        state.user.semesterData.attendanceLog = [
+          ...removedLogs,
+          ...(state.user.semesterData.attendanceLog || [])
+        ].slice(0, 400);
+        renderDashboard();
+        scheduleSave();
+      });
     });
 
     // CR Timetable Photo live preview
@@ -1582,48 +2078,95 @@
       }
     });
 
-    // CR Note Upload & Post
+    // Add custom session to subject
+    document.getElementById("add-session-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const subId = document.getElementById("add-ses-sub-id").value;
+      const type = document.getElementById("add-ses-type").value.trim().slice(0, 40);
+      const rawW = Number(document.getElementById("add-ses-weight").value);
+      const weight = Number.isFinite(rawW) ? Math.min(10, Math.max(0, Math.round(rawW * 10) / 10)) : 1;
+      const sub = state.user.semesterData.subjects.find((s) => s.id === subId);
+      if (!sub || !type) return;
+      if (!Array.isArray(sub.sessions)) sub.sessions = [];
+      sub.sessions.push({ id: uid("ses"), type, weight, attended: 0, total: 0 });
+      closeModal("add-session-modal");
+      renderDashboard();
+      scheduleSave();
+      toast(`Added ${type} to ${sub.name}`);
+    });
+
+    // Edit personal note / assignment / exam
+    document.getElementById("edit-todo-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const id = document.getElementById("edit-todo-id").value;
+      const text = document.getElementById("edit-todo-text").value.trim();
+      const note = (state.user.semesterData.personalNotes || []).find((n) => n.id === id);
+      if (!note || !text) return;
+      note.text = text.slice(0, 300);
+      note.kind = document.getElementById("edit-todo-kind").value || "task";
+      note.priority = document.getElementById("edit-todo-priority").value || "normal";
+      note.subjectTag = document.getElementById("edit-todo-tag").value.trim().slice(0, 32);
+      note.dueDate = document.getElementById("edit-todo-due").value || "";
+      closeModal("edit-todo-modal");
+      renderDashboard();
+      scheduleSave();
+      toast("Changes saved");
+    });
+
+    // CR Note Create or Edit
     document.getElementById("cr-note-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const errEl = document.getElementById("cr-note-error");
       const btn = document.getElementById("cr-submit-btn");
+      const editId = document.getElementById("cr-edit-id").value.trim();
       errEl.hidden = true;
       btn.disabled = true;
 
       try {
-        let pdfMeta = {};
-        const file = document.getElementById("cr-pdf").files?.[0];
-        if (file) {
-          const uploadRes = await apiFetch("/api/cr/pdfs", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/pdf",
-              "X-File-Name": file.name
-            },
-            body: file
-          });
-          pdfMeta = {
-            pdfId: uploadRes.pdfId,
-            pdfName: uploadRes.pdfName,
-            pdfSize: uploadRes.pdfSize
-          };
-        }
+        const payload = {
+          title: document.getElementById("cr-title").value.trim(),
+          subjectTag: document.getElementById("cr-tag").value.trim() || "General",
+          dueDate: document.getElementById("cr-due").value || "",
+          linkUrl: document.getElementById("cr-link").value.trim(),
+          body: document.getElementById("cr-body").value.trim(),
+          pinned: document.getElementById("cr-pin").checked
+        };
 
-        const res = await apiFetch("/api/cr/notes", {
-          method: "POST",
-          json: {
-            title: document.getElementById("cr-title").value.trim(),
-            subjectTag: document.getElementById("cr-tag").value.trim() || "General",
-            linkUrl: document.getElementById("cr-link").value.trim(),
-            body: document.getElementById("cr-body").value.trim(),
-            pinned: document.getElementById("cr-pin").checked,
-            ...pdfMeta
+        let res;
+        if (editId) {
+          res = await apiFetch(`/api/cr/notes/${encodeURIComponent(editId)}`, {
+            method: "PATCH",
+            json: payload
+          });
+          toast("Class Rep note updated");
+        } else {
+          let pdfMeta = {};
+          const file = document.getElementById("cr-pdf").files?.[0];
+          if (file) {
+            const uploadRes = await apiFetch("/api/cr/pdfs", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/pdf",
+                "X-File-Name": file.name
+              },
+              body: file
+            });
+            pdfMeta = {
+              pdfId: uploadRes.pdfId,
+              pdfName: uploadRes.pdfName,
+              pdfSize: uploadRes.pdfSize
+            };
           }
-        });
+          res = await apiFetch("/api/cr/notes", {
+            method: "POST",
+            json: { ...payload, ...pdfMeta }
+          });
+          toast("Note published to Class Rep Board");
+        }
         state.crBoard = res.crBoard;
+        markCrBoardSeen();
         closeModal("cr-note-modal");
         renderDashboard();
-        toast("Note published to Class Rep Board");
       } catch (err) {
         errEl.textContent = err.message;
         errEl.hidden = false;
@@ -1636,6 +2179,7 @@
   /* ==================== Bootstrap ==================== */
   async function init() {
     bindEvents();
+    setupPwa();
     try {
       const me = await apiFetch("/api/auth/me");
       if (me.authenticated) {

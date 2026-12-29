@@ -58,6 +58,10 @@
       tdEmail.textContent = u.email || "—";
 
       const tdAct = document.createElement("td");
+      tdAct.style.display = "flex";
+      tdAct.style.gap = "6px";
+      tdAct.style.alignItems = "center";
+
       if (u.role === "student") {
         const btn = document.createElement("button");
         btn.type = "button";
@@ -90,9 +94,61 @@
         tdAct.textContent = "Admin";
       }
 
+      if (u.role !== "admin") {
+        const resetBtn = document.createElement("button");
+        resetBtn.type = "button";
+        resetBtn.className = "btn btn-secondary btn-xs";
+        resetBtn.textContent = "Reset Password";
+        resetBtn.addEventListener("click", () => openResetModal(u));
+        tdAct.appendChild(resetBtn);
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-outline-danger btn-xs";
+        delBtn.textContent = "Delete";
+        delBtn.addEventListener("click", () => openDeleteModal(u));
+        tdAct.appendChild(delBtn);
+      }
+
       tr.append(tdRoll, tdName, tdDept, tdRole, tdEmail, tdAct);
       tbody.appendChild(tr);
     }
+  }
+
+  let pendingDeleteUser = null;
+
+  function showNotice(msg, isOk = false) {
+    const el = document.getElementById("admin-msg");
+    el.textContent = msg;
+    el.hidden = !msg;
+    el.style.background = isOk ? "var(--safe-bg)" : "";
+    el.style.color = isOk ? "var(--safe-text)" : "";
+    el.style.borderColor = isOk ? "rgba(52, 211, 153, 0.35)" : "";
+  }
+
+  function openResetModal(user) {
+    showErr("adm-reset-error", "");
+    document.getElementById("adm-reset-user-id").value = user.id;
+    document.getElementById("adm-reset-desc").textContent = `Set a new temporary password for ${user.name} (${user.roll_no}). All active sessions for this account will be signed out.`;
+    document.getElementById("adm-reset-password").value = "";
+    document.getElementById("adm-reset-confirm").value = "";
+    document.getElementById("adm-reset-modal").hidden = false;
+  }
+
+  function closeResetModal() {
+    document.getElementById("adm-reset-modal").hidden = true;
+  }
+
+  function openDeleteModal(user) {
+    pendingDeleteUser = user;
+    showErr("adm-delete-error", "");
+    document.getElementById("adm-delete-desc").textContent = `Permanently delete ${user.name} (${user.roll_no}) and all of their attendance data? This cannot be undone.`;
+    document.getElementById("adm-delete-modal").hidden = false;
+  }
+
+  function closeDeleteModal() {
+    pendingDeleteUser = null;
+    document.getElementById("adm-delete-modal").hidden = true;
   }
 
   async function init() {
@@ -122,6 +178,47 @@
       csrfToken = null;
       document.getElementById("admin-console").hidden = true;
       document.getElementById("admin-login-box").hidden = false;
+    });
+
+    document.getElementById("adm-reset-close").addEventListener("click", closeResetModal);
+    document.getElementById("adm-delete-close").addEventListener("click", closeDeleteModal);
+    document.getElementById("adm-delete-cancel").addEventListener("click", closeDeleteModal);
+
+    document.getElementById("adm-reset-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      showErr("adm-reset-error", "");
+      const userId = document.getElementById("adm-reset-user-id").value;
+      const password = document.getElementById("adm-reset-password").value;
+      const confirm = document.getElementById("adm-reset-confirm").value;
+      if (password !== confirm) {
+        showErr("adm-reset-error", "Passwords do not match.");
+        return;
+      }
+      try {
+        const res = await admFetch(`/api/users/${encodeURIComponent(userId)}/reset-password`, {
+          method: "POST",
+          json: { password }
+        });
+        closeResetModal();
+        showNotice(`Password reset for ${res.resetName} (${res.rollNo}). Existing sessions were signed out.`, true);
+      } catch (err) {
+        showErr("adm-reset-error", err.message);
+      }
+    });
+
+    document.getElementById("adm-delete-confirm").addEventListener("click", async () => {
+      if (!pendingDeleteUser) return;
+      showErr("adm-delete-error", "");
+      try {
+        const res = await admFetch(`/api/users/${encodeURIComponent(pendingDeleteUser.id)}`, {
+          method: "DELETE"
+        });
+        closeDeleteModal();
+        await loadUsers();
+        showNotice(`Deleted account ${res.deletedName}.`, true);
+      } catch (err) {
+        showErr("adm-delete-error", err.message);
+      }
     });
 
     try {

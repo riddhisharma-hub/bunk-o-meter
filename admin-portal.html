@@ -1,8 +1,10 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light" data-bg-style="pop-grid" data-card-style="sticker">
+<html lang="en" data-theme="dark" data-bg-style="retro-dots" data-card-style="glass">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#08182d" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <title>Bunk-o-Meter — Control Gate</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
@@ -76,6 +78,48 @@
       </div>
     </section>
   </main>
+
+  <!-- Reset Password Modal -->
+  <div id="adm-reset-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="adm-reset-title">
+      <div class="modal-head">
+        <h2 id="adm-reset-title" class="modal-title">Reset Student Password</h2>
+        <button type="button" class="btn btn-secondary btn-xs" id="adm-reset-close">Close</button>
+      </div>
+      <div id="adm-reset-error" class="auth-error" hidden></div>
+      <form id="adm-reset-form" class="auth-form">
+        <input type="hidden" id="adm-reset-user-id" />
+        <p id="adm-reset-desc" class="overview-sub" style="margin:0;"></p>
+        <label class="field-group">
+          <span class="field-label">New Temporary Password (min 8 characters)</span>
+          <input type="password" id="adm-reset-password" class="field-input" required minlength="8" maxlength="128" autocomplete="new-password" placeholder="Enter temporary password" />
+        </label>
+        <label class="field-group">
+          <span class="field-label">Confirm Password</span>
+          <input type="password" id="adm-reset-confirm" class="field-input" required minlength="8" maxlength="128" autocomplete="new-password" placeholder="Re-enter temporary password" />
+        </label>
+        <div class="modal-actions">
+          <button type="submit" class="btn btn-primary btn-sm">Reset &amp; Sign Out Devices</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Delete Account Modal -->
+  <div id="adm-delete-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="adm-delete-title">
+      <div class="modal-head">
+        <h2 id="adm-delete-title" class="modal-title">Delete Student Account</h2>
+        <button type="button" class="btn btn-secondary btn-xs" id="adm-delete-close">Close</button>
+      </div>
+      <div id="adm-delete-error" class="auth-error" hidden></div>
+      <p id="adm-delete-desc" class="overview-sub" style="margin:0 0 14px;"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary btn-sm" id="adm-delete-cancel">Cancel</button>
+        <button type="button" class="btn btn-outline-danger btn-sm" id="adm-delete-confirm">Delete Account</button>
+      </div>
+    </div>
+  </div>
 
   <script src="__ADMIN_BASE__/portal.js"></script>
 </body>

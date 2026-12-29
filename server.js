@@ -97,7 +97,9 @@ db.exec(`
     pdf_name TEXT,
     pdf_size INTEGER NOT NULL DEFAULT 0,
     link_url TEXT,
-    created_at TEXT NOT NULL
+    due_date TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT ''
   );
 
   CREATE TABLE IF NOT EXISTS class_timetable (
@@ -128,6 +130,15 @@ for (const row of db.prepare(`SELECT id, roll_no, email FROM users`).all()) {
 }
 db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email COLLATE NOCASE)`);
 db.exec(`DROP INDEX IF EXISTS idx_one_account_per_ip`);
+
+// Migrations for CR note due dates & edit timestamps
+const crNoteColumns = db.prepare(`PRAGMA table_info(cr_notes)`).all();
+if (!crNoteColumns.some((column) => column.name === "due_date")) {
+  db.exec(`ALTER TABLE cr_notes ADD COLUMN due_date TEXT NOT NULL DEFAULT ''`);
+}
+if (!crNoteColumns.some((column) => column.name === "updated_at")) {
+  db.exec(`ALTER TABLE cr_notes ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''`);
+}
 
 
 /* ==================== Password & Token Helpers ==================== */
@@ -309,12 +320,25 @@ function normalizeSemester(rawSem) {
       : def.semesterName,
     subjects,
     personalNotes: Array.isArray(sem.personalNotes)
-      ? sem.personalNotes.slice(0, 200).map((note) => ({
-          id: typeof note?.id === "string" && note.id ? note.id.slice(0, 80) : uid("todo"),
-          text: typeof note?.text === "string" ? note.text.trim().slice(0, 300) : "",
-          done: Boolean(note?.done),
-          createdAt: typeof note?.createdAt === "string" ? note.createdAt : new Date().toISOString()
-        })).filter((note) => note.text)
+      ? sem.personalNotes.slice(0, 200).map((note) => {
+          const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+          const validPriorities = ["low", "normal", "high"];
+          const validKinds = ["task", "assignment", "exam", "note"];
+          const priority = validPriorities.includes(note?.priority) ? note.priority : "normal";
+          const kind = validKinds.includes(note?.kind) ? note.kind : "task";
+          const dueDate = typeof note?.dueDate === "string" && dateRe.test(note.dueDate) ? note.dueDate : "";
+          const subjectTag = typeof note?.subjectTag === "string" ? note.subjectTag.trim().slice(0, 32) : "";
+          return {
+            id: typeof note?.id === "string" && note.id ? note.id.slice(0, 80) : uid("todo"),
+            text: typeof note?.text === "string" ? note.text.trim().slice(0, 300) : "",
+            done: Boolean(note?.done),
+            dueDate,
+            subjectTag,
+            priority,
+            kind,
+            createdAt: typeof note?.createdAt === "string" ? note.createdAt : new Date().toISOString()
+          };
+        }).filter((note) => note.text)
       : [],
     timetable: Array.isArray(sem.timetable)
       ? sem.timetable.slice(0, 70).map((slot) => {
@@ -512,8 +536,10 @@ const MIME_TYPES = {
   ".css": "text/css; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
   ".svg": "image/svg+xml",
-  ".png": "image/png"
+  ".png": "image/png",
+  ".ico": "image/x-icon"
 };
 
 function setSecurityHeaders(res, req) {
@@ -523,7 +549,7 @@ function setSecurityHeaders(res, req) {
   res.setHeader("Permissions-Policy", "geolocation=(), microphone=(), camera=()");
   res.setHeader(
     "Content-Security-Policy",
-    "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self' blob:; object-src 'self' blob:;"
+    "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self'; manifest-src 'self'; frame-src 'self' blob:; object-src 'self' blob:;"
   );
   if (FORCE_SECURE_COOKIES || req.headers["x-forwarded-proto"] === "https") {
     res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
@@ -667,7 +693,7 @@ function serializeUser(row) {
 function getCrBoardPayload() {
   const meta = db.prepare(`SELECT title FROM cr_board_meta WHERE id = 1`).get();
   const rows = db.prepare(`
-    SELECT id, title, subject_tag, body, pinned, author_id, author_name, pdf_id, pdf_name, pdf_size, link_url, created_at
+    SELECT id, title, subject_tag, body, pinned, author_id, author_name, pdf_id, pdf_name, pdf_size, link_url, due_date, created_at, updated_at
     FROM cr_notes
     ORDER BY pinned DESC, created_at DESC
   `).all();
@@ -688,7 +714,9 @@ function getCrBoardPayload() {
       pdfName: r.pdf_name || "",
       pdfSize: r.pdf_size || 0,
       linkUrl: r.link_url || "",
-      createdAt: r.created_at
+      dueDate: r.due_date || "",
+      createdAt: r.created_at,
+      updatedAt: r.updated_at || r.created_at
     }))
   };
 }
@@ -1120,20 +1148,23 @@ async function handleApi(req, res, urlPath) {
     const noteBody = String(body.body || "").trim().slice(0, 4000);
     const pinned = body.pinned ? 1 : 0;
     const linkUrl = sanitizeHttpUrl(body.linkUrl);
+    const rawDue = String(body.dueDate || "").trim();
+    const dueDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDue) ? rawDue : "";
     const pdfId = typeof body.pdfId === "string" && /^[0-9a-fA-F-]{36}$/.test(body.pdfId) ? body.pdfId : null;
     const pdfName = pdfId ? String(body.pdfName || "notes.pdf").slice(0, 120) : "";
     const pdfSize = pdfId ? Math.max(0, Number(body.pdfSize || 0)) : 0;
+    const nowIso = new Date().toISOString();
 
     const noteId = uid("note");
     db.prepare(`
-      INSERT INTO cr_notes (id, title, subject_tag, body, pinned, author_id, author_name, pdf_id, pdf_name, pdf_size, link_url, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(noteId, title, subjectTag, noteBody, pinned, auth.id, auth.name, pdfId, pdfName, pdfSize, linkUrl, new Date().toISOString());
+      INSERT INTO cr_notes (id, title, subject_tag, body, pinned, author_id, author_name, pdf_id, pdf_name, pdf_size, link_url, due_date, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(noteId, title, subjectTag, noteBody, pinned, auth.id, auth.name, pdfId, pdfName, pdfSize, linkUrl, dueDate, nowIso, nowIso);
 
     return sendJson(res, req, 201, { crBoard: getCrBoardPayload() });
   }
 
-  // CR Board: Update / Pin / Rename Note (CR only)
+  // CR Board: Update / Pin / Edit Note (CR only)
   if (method === "PATCH" && urlPath.startsWith("/api/cr/notes/")) {
     if (auth.role !== "cr") {
       return sendJson(res, req, 403, { error: "Only the Class Representative can edit notes." });
@@ -1144,8 +1175,26 @@ async function handleApi(req, res, urlPath) {
 
     const body = await readJsonBody(req);
     const title = body.title !== undefined ? String(body.title).trim().slice(0, 120) || existing.title : existing.title;
+    const subjectTag = body.subjectTag !== undefined
+      ? String(body.subjectTag).trim().slice(0, 32) || "General"
+      : existing.subject_tag;
+    const noteBody = body.body !== undefined
+      ? String(body.body).trim().slice(0, 4000)
+      : existing.body;
+    const linkUrl = body.linkUrl !== undefined
+      ? sanitizeHttpUrl(body.linkUrl)
+      : (existing.link_url || "");
+    const dueDate = body.dueDate !== undefined
+      ? (/^\d{4}-\d{2}-\d{2}$/.test(String(body.dueDate || "").trim()) ? String(body.dueDate).trim() : "")
+      : (existing.due_date || "");
     const pinned = body.pinned !== undefined ? (body.pinned ? 1 : 0) : existing.pinned;
-    db.prepare(`UPDATE cr_notes SET title = ?, pinned = ? WHERE id = ?`).run(title, pinned, noteId);
+    const nowIso = new Date().toISOString();
+
+    db.prepare(`
+      UPDATE cr_notes
+      SET title = ?, subject_tag = ?, body = ?, link_url = ?, due_date = ?, pinned = ?, updated_at = ?
+      WHERE id = ?
+    `).run(title, subjectTag, noteBody, linkUrl, dueDate, pinned, nowIso, noteId);
     return sendJson(res, req, 200, { crBoard: getCrBoardPayload() });
   }
 
@@ -1351,6 +1400,43 @@ async function handleSecretAdminRoute(req, res, urlPath) {
   if (method === "POST" && subPath === "/api/revoke-cr") {
     db.prepare(`UPDATE users SET role = 'student' WHERE role = 'cr'`).run();
     return sendJson(res, req, 200, { ok: true });
+  }
+
+  // Admin: Reset a student/CR password (revokes their existing sessions immediately)
+  if (method === "POST" && /^\/api\/users\/[^/]+\/reset-password$/.test(subPath)) {
+    const targetUserId = decodeURIComponent(subPath.split("/")[3] || "");
+    const target = db.prepare(`SELECT id, role, name, roll_no FROM users WHERE id = ?`).get(targetUserId);
+    if (!target) return sendJson(res, req, 404, { error: "Account not found." });
+    if (target.role === "admin") {
+      return sendJson(res, req, 400, { error: "Admin password cannot be reset from this action." });
+    }
+    const body = await readJsonBody(req);
+    const newPassword = String(body.password || "");
+    if (newPassword.length < 8 || newPassword.length > 128) {
+      return sendJson(res, req, 400, { error: "Temporary password must be between 8 and 128 characters." });
+    }
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+      db.prepare(`UPDATE users SET password_hash = ? WHERE id = ?`).run(hashPassword(newPassword), targetUserId);
+      db.prepare(`DELETE FROM sessions WHERE user_id = ?`).run(targetUserId);
+      db.exec("COMMIT;");
+    } catch (err) {
+      db.exec("ROLLBACK;");
+      throw err;
+    }
+    return sendJson(res, req, 200, { ok: true, resetName: target.name, rollNo: target.roll_no });
+  }
+
+  // Admin: Delete a student/CR account (cascades sessions)
+  if (method === "DELETE" && /^\/api\/users\/[^/]+$/.test(subPath)) {
+    const targetUserId = decodeURIComponent(subPath.split("/")[3] || "");
+    const target = db.prepare(`SELECT id, role, name FROM users WHERE id = ?`).get(targetUserId);
+    if (!target) return sendJson(res, req, 404, { error: "Account not found." });
+    if (target.role === "admin") {
+      return sendJson(res, req, 400, { error: "Admin account cannot be deleted." });
+    }
+    db.prepare(`DELETE FROM users WHERE id = ?`).run(targetUserId);
+    return sendJson(res, req, 200, { ok: true, deletedName: target.name });
   }
 
   return sendJson(res, req, 404, { error: "Not found." });

@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light" data-bg-style="pop-grid" data-card-style="sticker">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bunk-o-Meter — Smart Attendance Manager</title>
+  <meta name="description" content="Track lecture and lab attendance, manage your to-do list, and view your Class Rep PDF board." />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="funky-backdrop" aria-hidden="true">
+    <div class="funky-pattern"></div>
+    <div class="funky-blob blob-a"></div>
+    <div class="funky-blob blob-b"></div>
+  </div>
+
+  <!-- ==================== Auth Gate ==================== -->
+  <div id="auth-view" class="auth-wrap" hidden>
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="brand-badge" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+            <path d="m9 10 2 2 4-4" />
+          </svg>
+        </div>
+        <div>
+          <span class="auth-eyebrow">Smart Attendance Manager</span>
+          <h1 class="auth-title">Bunk-o-Meter</h1>
+        </div>
+      </div>
+
+      <div class="auth-tabs" role="tablist">
+        <button type="button" id="tab-login" class="auth-tab active" role="tab" aria-selected="true" data-auth-tab="login">Sign In</button>
+        <button type="button" id="tab-register" class="auth-tab" role="tab" aria-selected="false" data-auth-tab="register">Create Account</button>
+      </div>
+
+      <div id="auth-error" class="auth-error" hidden></div>
+
+      <!-- Sign In Form -->
+      <form id="login-form" class="auth-form" autocomplete="on">
+        <label class="field-group">
+          <span class="field-label">Email or Roll No</span>
+          <input type="text" id="login-id" class="field-input" required autocomplete="username" placeholder="you@college.edu or CS21B001" />
+        </label>
+        <label class="field-group">
+          <span class="field-label">Password</span>
+          <span class="password-wrap">
+            <input type="password" id="login-password" class="field-input" required autocomplete="current-password" placeholder="Enter your password" />
+            <button type="button" class="pw-toggle" data-toggle-password="login-password" aria-label="Show password">Show</button>
+          </span>
+        </label>
+        <label class="check-row">
+          <input type="checkbox" id="login-stay" />
+          <span>Stay signed in (30 days)</span>
+        </label>
+        <button type="submit" id="login-submit" class="btn btn-primary btn-lg">Sign In</button>
+      </form>
+
+      <!-- Register Form -->
+      <form id="register-form" class="auth-form" hidden autocomplete="on">
+        <label class="field-group">
+          <span class="field-label">Full Name</span>
+          <input type="text" id="reg-name" class="field-input" required maxlength="60" placeholder="Aarav Sharma" />
+        </label>
+        <div class="field-row">
+          <label class="field-group">
+            <span class="field-label">Roll No / Student ID</span>
+            <input type="text" id="reg-roll" class="field-input" required maxlength="32" placeholder="CS21B042" />
+          </label>
+          <label class="field-group">
+            <span class="field-label">Target %</span>
+            <input type="number" id="reg-target" class="field-input" min="0" max="100" value="75" required />
+          </label>
+        </div>
+        <label class="field-group">
+          <span class="field-label">Email Address</span>
+          <input type="email" id="reg-email" class="field-input" required maxlength="254" autocomplete="email" placeholder="you@college.edu" />
+        </label>
+        <div class="field-row">
+          <label class="field-group">
+            <span class="field-label">Department</span>
+            <input type="text" id="reg-dept" class="field-input" maxlength="60" placeholder="Computer Science" />
+          </label>
+          <label class="field-group">
+            <span class="field-label">Semester</span>
+            <input type="text" id="reg-sem" class="field-input" maxlength="60" value="Semester 1" />
+          </label>
+        </div>
+        <label class="field-group">
+          <span class="field-label">Password (min 8 characters)</span>
+          <span class="password-wrap">
+            <input type="password" id="reg-password" class="field-input" required minlength="8" maxlength="128" autocomplete="new-password" placeholder="Create a strong password" />
+            <button type="button" class="pw-toggle" data-toggle-password="reg-password" aria-label="Show password">Show</button>
+          </span>
+        </label>
+        <button type="submit" id="reg-submit" class="btn btn-primary btn-lg">Create Student Account</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== Main App Workspace ==================== -->
+  <div id="app-view" hidden>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand-row">
+          <div class="brand-badge" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+              <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+              <path d="m9 10 2 2 4-4" />
+            </svg>
+          </div>
+          <div>
+            <h1 id="desk-title" class="brand-title">Bunk-o-Meter</h1>
+            <p id="desk-subtitle" class="brand-sub">Semester Workspace</p>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <button type="button" id="profile-btn" class="avatar-btn">
+            <span id="header-avatar" class="avatar-dot">S</span>
+            <span id="header-name">Student</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="dashboard-main">
+      <div id="sections-container" class="sections-stack"></div>
+    </main>
+  </div>
+
+  <!-- ==================== Profile Modal ==================== -->
+  <div id="profile-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
+      <div class="modal-head">
+        <h2 id="profile-modal-title" class="modal-title">Account Profile</h2>
+        <button type="button" class="btn btn-secondary btn-xs" data-close-modal="profile-modal">Close</button>
+      </div>
+      <div id="profile-msg" class="auth-error" hidden></div>
+      <form id="profile-form" class="auth-form">
+        <div class="field-row">
+          <label class="field-group">
+            <span class="field-label">Full Name</span>
+            <input type="text" id="prof-name" class="field-input" required maxlength="60" />
+          </label>
+          <label class="field-group">
+            <span class="field-label">Roll No</span>
+            <input type="text" id="prof-roll" class="field-input" disabled />
+          </label>
+        </div>
+        <label class="field-group">
+          <span class="field-label">Email</span>
+          <input type="email" id="prof-email" class="field-input" maxlength="254" />
+        </label>
+        <div class="field-row">
+          <label class="field-group">
+            <span class="field-label">Department</span>
+            <input type="text" id="prof-dept" class="field-input" maxlength="60" />
+          </label>
+          <label class="field-group">
+            <span class="field-label">Semester</span>
+            <input type="text" id="prof-sem" class="field-input" maxlength="60" />
+          </label>
+        </div>
+        <label class="field-group">
+          <span class="field-label">Default Target %</span>
+          <input type="number" id="prof-target" class="field-input" min="0" max="100" />
+        </label>
+        <div class="modal-actions">
+          <button type="button" id="logout-btn" class="btn btn-outline-danger btn-sm">Log Out</button>
+          <button type="submit" class="btn btn-primary btn-sm">Save Profile</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== Subject Modal ==================== -->
+  <div id="subject-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="subject-modal-title">
+      <div class="modal-head">
+        <h2 id="subject-modal-title" class="modal-title">Add Subject</h2>
+        <button type="button" class="btn btn-secondary btn-xs" data-close-modal="subject-modal">Close</button>
+      </div>
+      <form id="subject-form" class="auth-form">
+        <input type="hidden" id="sub-id" />
+        <label class="field-group">
+          <span class="field-label">Subject Name</span>
+          <input type="text" id="sub-name" class="field-input" required maxlength="80" placeholder="Computer Networks" />
+        </label>
+        <div class="field-row">
+          <label class="field-group">
+            <span class="field-label">Course Code</span>
+            <input type="text" id="sub-code" class="field-input" maxlength="24" placeholder="CS320" />
+          </label>
+          <label class="field-group">
+            <span class="field-label">Target Attendance %</span>
+            <input type="number" id="sub-target" class="field-input" min="0" max="100" value="75" required />
+          </label>
+        </div>
+        <div class="field-group">
+          <span class="field-label">Accent Color</span>
+          <div id="sub-swatches" class="swatch-row"></div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" id="sub-delete-btn" class="btn btn-outline-danger btn-sm" hidden>Delete Subject</button>
+          <button type="submit" class="btn btn-primary btn-sm">Save Subject</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== CR Note Modal ==================== -->
+  <div id="cr-note-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="cr-note-modal-title">
+      <div class="modal-head">
+        <h2 id="cr-note-modal-title" class="modal-title">Post Class Rep Note</h2>
+        <button type="button" class="btn btn-secondary btn-xs" data-close-modal="cr-note-modal">Close</button>
+      </div>
+      <div id="cr-note-error" class="auth-error" hidden></div>
+      <form id="cr-note-form" class="auth-form">
+        <label class="field-group">
+          <span class="field-label">Title</span>
+          <input type="text" id="cr-title" class="field-input" required maxlength="120" placeholder="Unit 3 Lecture Slides" />
+        </label>
+        <div class="field-row">
+          <label class="field-group">
+            <span class="field-label">Subject Tag</span>
+            <input type="text" id="cr-tag" class="field-input" maxlength="32" value="General" />
+          </label>
+          <label class="field-group">
+            <span class="field-label">Reference Link (optional)</span>
+            <input type="url" id="cr-link" class="field-input" placeholder="https://..." />
+          </label>
+        </div>
+        <label class="field-group">
+          <span class="field-label">Message</span>
+          <textarea id="cr-body" class="field-textarea" maxlength="4000" placeholder="Important notes for the class..."></textarea>
+        </label>
+        <label class="field-group">
+          <span class="field-label">Attach PDF (optional, max 15 MB)</span>
+          <input type="file" id="cr-pdf" class="field-input" accept="application/pdf,.pdf" />
+        </label>
+        <label class="check-row">
+          <input type="checkbox" id="cr-pin" />
+          <span>Pin to top of board</span>
+        </label>
+        <div class="modal-actions">
+          <button type="submit" id="cr-submit-btn" class="btn btn-primary btn-sm">Publish Note</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="/auth-ui.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -24,23 +24,6 @@ const db = new DatabaseSync(DB_PATH);
 db.exec("PRAGMA journal_mode = WAL;");
 db.exec("PRAGMA foreign_keys = ON;");
 
-// Email migration for databases created before email accounts were added.
-const userColumns = db.prepare(`PRAGMA table_info(users)`).all();
-if (!userColumns.some((column) => column.name === "email")) {
-  db.exec(`ALTER TABLE users ADD COLUMN email TEXT`);
-}
-for (const row of db.prepare(`SELECT id, roll_no, email FROM users`).all()) {
-  if (!row.email) {
-    const safeRoll = String(row.roll_no || "student")
-      .toLowerCase()
-      .replace(/[^a-z0-9._-]/g, "-");
-    db.prepare(`UPDATE users SET email = ? WHERE id = ?`)
-      .run(`${safeRoll}@student.local`, row.id);
-  }
-}
-db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email COLLATE NOCASE)`);
-db.exec(`DROP INDEX IF EXISTS idx_one_account_per_ip`);
-
 /* ==================== Database Schema & Hard Constraints ==================== */
 db.exec(`
   CREATE TABLE IF NOT EXISTS users (
@@ -98,6 +81,23 @@ db.exec(`
   );
 `);
 
+// Email migration for databases created before email accounts were added.
+const userColumns = db.prepare(`PRAGMA table_info(users)`).all();
+if (!userColumns.some((column) => column.name === "email")) {
+  db.exec(`ALTER TABLE users ADD COLUMN email TEXT`);
+}
+for (const row of db.prepare(`SELECT id, roll_no, email FROM users`).all()) {
+  if (!row.email) {
+    const safeRoll = String(row.roll_no || "student")
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]/g, "-");
+    db.prepare(`UPDATE users SET email = ? WHERE id = ?`)
+      .run(`${safeRoll}@student.local`, row.id);
+  }
+}
+db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email COLLATE NOCASE)`);
+db.exec(`DROP INDEX IF EXISTS idx_one_account_per_ip`);
+
 
 /* ==================== Password & Token Helpers ==================== */
 function hashPassword(password) {
@@ -138,8 +138,8 @@ const VALID_CARD_STYLES = ["sticker", "elevated", "glass"];
 function defaultUiLayout() {
   return {
     editMode: false,
-    theme: "dark",
-    bgStyle: "pop-grid",
+    theme: "light",
+    bgStyle: "retro-dots",
     accentColor: "#63b8ed",
     borderRadius: 16,
     cardStyle: "sticker",
@@ -217,7 +217,7 @@ function normalizeUi(rawUi) {
 
   return {
     editMode: Boolean(ui.editMode),
-    theme: ui.theme === "light" ? "light" : "dark",
+    theme: ui.theme === "dark" ? "dark" : "light",
     bgStyle: VALID_BG_STYLES.includes(ui.bgStyle) ? ui.bgStyle : def.bgStyle,
     accentColor,
     borderRadius: clamp(Math.round(Number(ui.borderRadius ?? def.borderRadius)), 2, 24),
@@ -313,6 +313,25 @@ if (!setupMigration) {
   }
   db.prepare(`INSERT OR REPLACE INTO server_config (key, value) VALUES (?, ?)`)
     .run("zero_attendance_initial_v1", "1");
+}
+
+// One-time migration: switch existing dashboards to light theme and dot-grid background.
+const lightThemeMigration = db.prepare(`SELECT value FROM server_config WHERE key = ?`).get("light_theme_default_v1");
+if (!lightThemeMigration) {
+  for (const row of db.prepare(`SELECT id, ui_json FROM users`).all()) {
+    let ui;
+    try {
+      ui = JSON.parse(row.ui_json);
+    } catch {
+      ui = {};
+    }
+    ui = ui && typeof ui === "object" ? ui : {};
+    ui.theme = "light";
+    ui.bgStyle = "retro-dots";
+    db.prepare(`UPDATE users SET ui_json = ? WHERE id = ?`).run(JSON.stringify(normalizeUi(ui)), row.id);
+  }
+  db.prepare(`INSERT OR REPLACE INTO server_config (key, value) VALUES (?, ?)`)
+    .run("light_theme_default_v1", "1");
 }
 
 function normalizeAdminPath(raw) {
@@ -538,7 +557,7 @@ function getAuthContext(req, cookieName = "cp_session") {
   if (!rawToken) return null;
   const session = db.prepare(`
     SELECT s.token_hash, s.csrf_token, s.expires_at,
-           u.id, u.roll_no, u.name, u.department, u.semester, u.role,
+           u.id, u.roll_no, u.email, u.name, u.department, u.semester, u.role,
            u.avatar_color, u.default_target_pct, u.semester_data_json, u.ui_json
     FROM sessions s
     JOIN users u ON u.id = s.user_id

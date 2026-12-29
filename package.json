@@ -4,7 +4,10 @@
   "description": "Hostable student attendance workspace with IP-locked accounts, single Admin-assigned Class Rep PDF board, and live UI customization.",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "dev": "node server.js",
+    "build": "node --check server.js && node --check admin-portal.js && node --check public/app.js && node --check public/auth-ui.js",
+    "lint": "node --check server.js && node --check admin-portal.js && node --check public/app.js && node --check public/auth-ui.js"
   },
   "engines": {
     "node": ">=22.5.0"

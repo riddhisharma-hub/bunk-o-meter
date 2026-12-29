@@ -1,0 +1,9 @@
+data/
+*.db
+*.db-shm
+*.db-wal
+data/pdfs/
+.env
+node_modules/
+*.log
+.DS_Store

@@ -1,0 +1,279 @@
+{
+  "target": "http://127.0.0.1:3000",
+  "totalUsers": 1000,
+  "concurrency": 100,
+  "tally": {
+    "PASS": 28,
+    "INFO": 3,
+    "FAIL": 4,
+    "WARN": 2
+  },
+  "findings": [
+    {
+      "category": "BASELINE",
+      "name": "GET /",
+      "status": "PASS",
+      "detail": "200 (4895 bytes)"
+    },
+    {
+      "category": "BASELINE",
+      "name": "Static asset /style.css",
+      "status": "PASS",
+      "detail": "status=200"
+    },
+    {
+      "category": "BASELINE",
+      "name": "Static asset /auth-ui.js",
+      "status": "PASS",
+      "detail": "status=200"
+    },
+    {
+      "category": "BASELINE",
+      "name": "Static asset /app.js",
+      "status": "PASS",
+      "detail": "status=200"
+    },
+    {
+      "category": "HEADERS",
+      "name": "CSP header",
+      "status": "PASS",
+      "detail": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self' blob:; object-src 'self' blob:;"
+    },
+    {
+      "category": "HEADERS",
+      "name": "X-Content-Type-Options",
+      "status": "PASS",
+      "detail": "nosniff"
+    },
+    {
+      "category": "HEADERS",
+      "name": "X-Frame-Options",
+      "status": "PASS",
+      "detail": "SAMEORIGIN"
+    },
+    {
+      "category": "HEADERS",
+      "name": "Referrer-Policy",
+      "status": "PASS",
+      "detail": "strict-origin-when-cross-origin"
+    },
+    {
+      "category": "UI_CHECK",
+      "name": "App title consistency",
+      "status": "INFO",
+      "detail": "index.html still contains 'Bunk-o-Meter'"
+    },
+    {
+      "category": "AUTH",
+      "name": "Unauthenticated GET /api/auth/me",
+      "status": "FAIL",
+      "detail": "status=200"
+    },
+    {
+      "category": "AUTH",
+      "name": "Unauthenticated GET /api/me",
+      "status": "PASS",
+      "detail": "status=401"
+    },
+    {
+      "category": "AUTH",
+      "name": "Unauthenticated PATCH /api/me/profile",
+      "status": "PASS",
+      "detail": "status=401"
+    },
+    {
+      "category": "AUTH",
+      "name": "Unauthenticated PUT /api/me/state",
+      "status": "PASS",
+      "detail": "status=401"
+    },
+    {
+      "category": "VALIDATION",
+      "name": "Reject weak password (<8 chars)",
+      "status": "PASS",
+      "detail": "status=400"
+    },
+    {
+      "category": "AUTH",
+      "name": "Register Student A",
+      "status": "FAIL",
+      "detail": "status=409 body={\"error\":\"An account has already been created from this IP address. Only one account per IP is allowed.\"}"
+    },
+    {
+      "category": "AUTH",
+      "name": "Block duplicate rollNo registration",
+      "status": "PASS",
+      "detail": "status=409"
+    },
+    {
+      "category": "AUTH",
+      "name": "Login Student A",
+      "status": "FAIL",
+      "detail": "status=429 cookieSet=false"
+    },
+    {
+      "category": "DATA_LEAK",
+      "name": "No sensitive keys in /api/auth/me",
+      "status": "PASS",
+      "detail": "status=200 leaks=none"
+    },
+    {
+      "category": "DATA_LEAK",
+      "name": "No sensitive keys in /api/me",
+      "status": "INFO",
+      "detail": "status=401 leaks=none"
+    },
+    {
+      "category": "AUTH",
+      "name": "Consistent error for wrong pwd vs unknown user",
+      "status": "PASS",
+      "detail": "both 429"
+    },
+    {
+      "category": "IDOR",
+      "name": "Cross-account & privilege escalation on PATCH /api/me/profile",
+      "status": "PASS",
+      "detail": "status=401 bChanged=false aEscalated=false aSwappedRoll=false"
+    },
+    {
+      "category": "IDOR",
+      "name": "Query param spoofing on GET /api/me",
+      "status": "PASS",
+      "detail": "status=401 leakedBob=false"
+    },
+    {
+      "category": "VALIDATION",
+      "name": "Reject extreme defaultTargetPct (99999) / 10k name",
+      "status": "PASS",
+      "detail": "status=401 (check if server clamps or accepts unbounded text)"
+    },
+    {
+      "category": "XSS_SEED",
+      "name": "XSS probe saved for manual UI check",
+      "status": "INFO",
+      "detail": "status=409 rollNo=QA_XSS_my8e0f5q (log into browser with this rollNo to confirm no alert pops)"
+    },
+    {
+      "category": "SQLI",
+      "name": "5 SQLi probes on /api/auth/login",
+      "status": "PASS",
+      "detail": "no bypass, no 5xx, no SQL error leak"
+    },
+    {
+      "category": "PATH_TRAVERSAL",
+      "name": "11 traversal/file probes",
+      "status": "PASS",
+      "detail": "all blocked or 404"
+    },
+    {
+      "category": "ROBUSTNESS",
+      "name": "Malformed JSON body",
+      "status": "PASS",
+      "detail": "status=429"
+    },
+    {
+      "category": "DOS_GUARD",
+      "name": "2 MB JSON payload to PUT /api/me/state",
+      "status": "WARN",
+      "detail": "status=401 err=none"
+    },
+    {
+      "category": "DOS_GUARD",
+      "name": "6 MB JSON payload to POST /api/auth/login",
+      "status": "WARN",
+      "detail": "status=429 err=none"
+    },
+    {
+      "category": "HTTP_METHODS",
+      "name": "TRACE / disabled",
+      "status": "PASS",
+      "detail": "status=405"
+    },
+    {
+      "category": "CSRF_CORS",
+      "name": "Cross-origin PATCH with evil Origin",
+      "status": "PASS",
+      "detail": "status=401 ACAO=none ACAC=none"
+    },
+    {
+      "category": "SESSION",
+      "name": "Old cookie rejected server-side after logout",
+      "status": "FAIL",
+      "detail": "logout=200 replayAuthMe=200"
+    },
+    {
+      "category": "RATE_LIMIT",
+      "name": "25 rapid failed logins on POST /api/auth/login",
+      "status": "PASS",
+      "detail": "rate-limited (25/25 returned 429)"
+    },
+    {
+      "category": "PROXY_SPOOF",
+      "name": "X-Forwarded-For bypass check after 429",
+      "status": "PASS",
+      "detail": "status=429 (if not 429, server trusts client-supplied X-Forwarded-For)"
+    },
+    {
+      "category": "LOAD_TEST",
+      "name": "1000 concurrent registrations",
+      "status": "PASS",
+      "detail": "ok=0 5xx/err=0 p95=135ms req/s=1791.7"
+    },
+    {
+      "category": "LOAD_TEST",
+      "name": "0 concurrent logins",
+      "status": "PASS",
+      "detail": "5xx/err=0 p95=0ms req/s=0"
+    },
+    {
+      "category": "HEALTH",
+      "name": "Server still alive after all tests",
+      "status": "PASS",
+      "detail": "status=200"
+    }
+  ],
+  "loadSummary": {
+    "regStats": {
+      "total": 1000,
+      "wallSeconds": 0.56,
+      "reqPerSec": 1791.7,
+      "counts": {
+        "409": 1,
+        "429": 999
+      },
+      "latencyMs": {
+        "p50": 41.7,
+        "p95": 135,
+        "p99": 156.7,
+        "max": 168.8
+      },
+      "sampleErrors": []
+    },
+    "loginStats": {
+      "total": 0,
+      "wallSeconds": 0,
+      "reqPerSec": 0,
+      "counts": {},
+      "latencyMs": {
+        "p50": 0,
+        "p95": 0,
+        "p99": 0,
+        "max": 0
+      },
+      "sampleErrors": []
+    },
+    "readStats": {
+      "total": 0,
+      "wallSeconds": 0,
+      "reqPerSec": 0,
+      "counts": {},
+      "latencyMs": {
+        "p50": 0,
+        "p95": 0,
+        "p99": 0,
+        "max": 0
+      },
+      "sampleErrors": []
+    }
+  }
+}

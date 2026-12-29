@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light" data-bg-style="pop-grid" data-card-style="sticker">
+<html lang="en" data-theme="dark" data-bg-style="retro-dots" data-card-style="glass">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -102,34 +102,44 @@
 
   <!-- ==================== Main App Workspace ==================== -->
   <div id="app-view" hidden>
-    <header class="topbar">
-      <div class="topbar-inner">
-        <div class="brand-row">
-          <div class="brand-badge" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
-              <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
-              <path d="m9 10 2 2 4-4" />
-            </svg>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="topbar-inner">
+          <div class="brand-row">
+            <div>
+              <h1 id="desk-title" class="brand-title">Bunk-o-Meter</h1>
+              <p id="desk-subtitle" class="brand-sub">Semester 1</p>
+            </div>
           </div>
-          <div>
-            <h1 id="desk-title" class="brand-title">Bunk-o-Meter</h1>
-            <p id="desk-subtitle" class="brand-sub">Semester Workspace</p>
+
+          <div class="topbar-actions">
+            <span id="sync-indicator" class="sync-indicator" aria-live="polite">
+              <span class="sync-dot" aria-hidden="true"></span>
+              <span class="sync-label">Synced</span>
+            </span>
+            <button type="button" id="profile-btn" class="avatar-btn">
+              <span id="header-avatar" class="avatar-dot">ST</span>
+              <span id="header-name">Student</span>
+              <span id="header-role" class="role-chip">Student</span>
+            </button>
           </div>
         </div>
+      </header>
 
-        <div class="topbar-actions">
-          <button type="button" id="profile-btn" class="avatar-btn">
-            <span id="header-avatar" class="avatar-dot">S</span>
-            <span id="header-name">Student</span>
-          </button>
+      <nav id="jump-bar" class="jump-bar" aria-label="Section navigation">
+        <div class="jump-bar-inner">
+          <button type="button" class="jump-pill active" data-jump="section-overview">Overview</button>
+          <button type="button" class="jump-pill" data-jump="section-timetable">Timetable</button>
+          <button type="button" class="jump-pill" data-jump="section-subjects">Subjects</button>
+          <button type="button" class="jump-pill" data-jump="section-todos">Notes</button>
+          <button type="button" class="jump-pill" data-jump="section-cr">CR Board</button>
         </div>
-      </div>
-    </header>
+      </nav>
 
-    <main class="dashboard-main">
-      <div id="sections-container" class="sections-stack"></div>
-    </main>
+      <main class="dashboard-main">
+        <div id="sections-container" class="sections-stack"></div>
+      </main>
+    </div>
   </div>
 
   <!-- ==================== Profile Modal ==================== -->
@@ -251,6 +261,88 @@
           <button type="submit" id="cr-submit-btn" class="btn btn-primary btn-sm">Publish Note</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- ==================== CR Timetable Photo Upload Modal ==================== -->
+  <div id="tt-upload-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="tt-upload-modal-title">
+      <div class="modal-head">
+        <h2 id="tt-upload-modal-title" class="modal-title">Update Weekly Timetable Photo</h2>
+        <button type="button" class="btn btn-secondary btn-xs" data-close-modal="tt-upload-modal">Close</button>
+      </div>
+      <div id="tt-upload-error" class="auth-error" hidden></div>
+      <form id="tt-upload-form" class="auth-form">
+        <label class="field-group">
+          <span class="field-label">Week Label (optional)</span>
+          <input type="text" id="tt-week-label" class="field-input" maxlength="80" placeholder="e.g. Week of Dec 29" />
+        </label>
+        <label class="field-group">
+          <span class="field-label">Timetable Photo (PNG, JPG, or WebP, max 10 MB)</span>
+          <input type="file" id="tt-photo-input" class="field-input" accept="image/png,image/jpeg,image/webp" required />
+        </label>
+        <img id="tt-upload-preview" class="tt-preview-img" alt="Selected timetable preview" hidden />
+        <p class="overview-sub" style="margin:0;">
+          The photo is scanned automatically and converted into the weekly class layout for every student in the class.
+        </p>
+        <div class="modal-actions">
+          <button type="submit" id="tt-upload-submit" class="btn btn-primary btn-sm">Scan &amp; Publish Timetable</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== Timetable Original Photo Viewer Modal ==================== -->
+  <div id="tt-photo-modal" class="modal-backdrop" hidden>
+    <div class="modal-card tt-modal-card" role="dialog" aria-modal="true" aria-labelledby="tt-photo-modal-title">
+      <div class="modal-head">
+        <div>
+          <h2 id="tt-photo-modal-title" class="modal-title">Weekly Timetable Photo</h2>
+          <span id="tt-photo-modal-sub" class="overview-sub"></span>
+        </div>
+        <button type="button" class="btn btn-secondary btn-xs" data-close-modal="tt-photo-modal">Close</button>
+      </div>
+      <div class="tt-photo-wrap">
+        <img id="tt-photo-full" class="tt-photo-full" alt="Uploaded weekly class timetable" />
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== Rename CR Board Modal ==================== -->
+  <div id="cr-rename-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="cr-rename-modal-title">
+      <div class="modal-head">
+        <h2 id="cr-rename-modal-title" class="modal-title">Rename Class Rep Board</h2>
+        <button type="button" class="btn btn-secondary btn-xs" data-close-modal="cr-rename-modal">Close</button>
+      </div>
+      <div id="cr-rename-error" class="auth-error" hidden></div>
+      <form id="cr-rename-form" class="auth-form">
+        <label class="field-group">
+          <span class="field-label">Board Title</span>
+          <input type="text" id="cr-board-title-input" class="field-input" required maxlength="80" placeholder="Class Rep Board — Notes & PDFs" />
+        </label>
+        <div class="modal-actions">
+          <button type="submit" class="btn btn-primary btn-sm">Save Title</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== Inline PDF Preview Modal ==================== -->
+  <div id="pdf-preview-modal" class="modal-backdrop" hidden>
+    <div class="modal-card pdf-modal-card" role="dialog" aria-modal="true" aria-labelledby="pdf-preview-title">
+      <div class="modal-head pdf-modal-head">
+        <div class="pdf-modal-meta">
+          <h2 id="pdf-preview-title" class="modal-title">PDF Preview</h2>
+          <span id="pdf-preview-sub" class="overview-sub"></span>
+        </div>
+        <div class="pdf-modal-actions">
+          <a id="pdf-open-new" class="btn btn-secondary btn-xs" target="_blank" rel="noopener noreferrer">Open Tab</a>
+          <a id="pdf-download-link" class="btn btn-primary btn-xs">Download</a>
+          <button type="button" class="btn btn-secondary btn-xs" data-close-modal="pdf-preview-modal">Close</button>
+        </div>
+      </div>
+      <iframe id="pdf-preview-frame" class="pdf-frame" title="PDF document preview"></iframe>
     </div>
   </div>
 

@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
+const { GoogleGenAI } = require("@google/genai");
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || "0.0.0.0";
@@ -14,11 +15,30 @@ const FORCE_SECURE_COOKIES = process.env.FORCE_SECURE_COOKIES === "1" || process
 
 const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(__dirname, "data");
 const PDF_DIR = path.join(DATA_DIR, "pdfs");
+const TIMETABLE_DIR = path.join(DATA_DIR, "timetable");
 const PUBLIC_DIR = path.join(__dirname, "public");
 const DB_PATH = path.join(DATA_DIR, "Bunk-o-Meter.db");
 
 fs.mkdirSync(PDF_DIR, { recursive: true });
+fs.mkdirSync(TIMETABLE_DIR, { recursive: true });
 fs.mkdirSync(PUBLIC_DIR, { recursive: true });
+
+let geminiClient = null;
+function getGeminiClient() {
+  if (!process.env.GEMINI_API_KEY) {
+    throw Object.assign(
+      new Error("Timetable scanning service is not configured yet. Please check GEMINI_API_KEY in Settings > Secrets."),
+      { status: 503 }
+    );
+  }
+  if (!geminiClient) {
+    geminiClient = new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } }
+    });
+  }
+  return geminiClient;
+}
 
 const db = new DatabaseSync(DB_PATH);
 db.exec("PRAGMA journal_mode = WAL;");
@@ -78,6 +98,17 @@ db.exec(`
     pdf_size INTEGER NOT NULL DEFAULT 0,
     link_url TEXT,
     created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS class_timetable (
+    id INTEGER PRIMARY KEY CHECK(id = 1),
+    week_label TEXT NOT NULL DEFAULT '',
+    slots_json TEXT NOT NULL DEFAULT '[]',
+    image_file TEXT,
+    image_mime TEXT,
+    updated_by_id TEXT,
+    updated_by_name TEXT,
+    updated_at TEXT
   );
 `);
 
@@ -161,6 +192,8 @@ function defaultSemesterData(semesterName = "Semester 5 • Sec A", targetPct = 
     dashboardTitle: "My Semester Desk",
     semesterName,
     personalNotes: [],
+    timetable: [],
+    attendanceLog: [],
     subjects: [
       {
         id: uid("sub"),
@@ -282,6 +315,41 @@ function normalizeSemester(rawSem) {
           done: Boolean(note?.done),
           createdAt: typeof note?.createdAt === "string" ? note.createdAt : new Date().toISOString()
         })).filter((note) => note.text)
+      : [],
+    timetable: Array.isArray(sem.timetable)
+      ? sem.timetable.slice(0, 70).map((slot) => {
+          const timeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
+          const startTime = typeof slot?.startTime === "string" && timeRe.test(slot.startTime) ? slot.startTime : "09:00";
+          const endTime = typeof slot?.endTime === "string" && timeRe.test(slot.endTime) ? slot.endTime : "10:00";
+          return {
+            id: typeof slot?.id === "string" && slot.id ? slot.id.slice(0, 80) : uid("slot"),
+            day: clamp(Math.round(Number(slot?.day ?? 0)), 0, 6),
+            startTime,
+            endTime,
+            subjectId: typeof slot?.subjectId === "string" ? slot.subjectId.slice(0, 80) : "",
+            sessionId: typeof slot?.sessionId === "string" ? slot.sessionId.slice(0, 80) : "",
+            sessionType: typeof slot?.sessionType === "string" && slot.sessionType.trim() ? slot.sessionType.trim().slice(0, 40) : "Lecture",
+            room: typeof slot?.room === "string" ? slot.room.trim().slice(0, 40) : ""
+          };
+        }).filter((slot) => slot.subjectId)
+      : [],
+    attendanceLog: Array.isArray(sem.attendanceLog)
+      ? sem.attendanceLog.slice(0, 400).map((entry) => {
+          const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+          const validStatuses = ["present", "absent", "cancelled"];
+          const status = validStatuses.includes(entry?.status) ? entry.status : "present";
+          return {
+            id: typeof entry?.id === "string" && entry.id ? entry.id.slice(0, 80) : uid("log"),
+            date: typeof entry?.date === "string" && dateRe.test(entry.date) ? entry.date : new Date().toISOString().slice(0, 10),
+            subjectId: typeof entry?.subjectId === "string" ? entry.subjectId.slice(0, 80) : "",
+            subjectName: typeof entry?.subjectName === "string" ? entry.subjectName.trim().slice(0, 80) : "Subject",
+            sessionId: typeof entry?.sessionId === "string" ? entry.sessionId.slice(0, 80) : "",
+            sessionType: typeof entry?.sessionType === "string" ? entry.sessionType.trim().slice(0, 40) : "Lecture",
+            slotId: typeof entry?.slotId === "string" ? entry.slotId.slice(0, 80) : "",
+            status,
+            createdAt: typeof entry?.createdAt === "string" ? entry.createdAt : new Date().toISOString()
+          };
+        }).filter((entry) => entry.subjectId)
       : []
   };
 }
@@ -625,6 +693,155 @@ function getCrBoardPayload() {
   };
 }
 
+function getClassTimetablePayload() {
+  const row = db.prepare(`SELECT * FROM class_timetable WHERE id = 1`).get();
+  if (!row) {
+    return {
+      weekLabel: "",
+      slots: [],
+      hasPhoto: false,
+      photoVersion: "",
+      updatedByName: "",
+      updatedAt: ""
+    };
+  }
+  let slots = [];
+  try {
+    const parsed = JSON.parse(row.slots_json || "[]");
+    if (Array.isArray(parsed)) slots = parsed;
+  } catch {
+    slots = [];
+  }
+  const hasPhoto = Boolean(row.image_file && fs.existsSync(path.join(TIMETABLE_DIR, path.basename(row.image_file))));
+  return {
+    weekLabel: row.week_label || "",
+    slots,
+    hasPhoto,
+    photoVersion: row.updated_at || "",
+    updatedByName: row.updated_by_name || "",
+    updatedAt: row.updated_at || ""
+  };
+}
+
+function detectImageMime(buf) {
+  if (!buf || buf.length < 12) return "";
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return "image/png";
+  }
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return "image/jpeg";
+  }
+  // WEBP: RIFF....WEBP
+  if (buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP") {
+    return "image/webp";
+  }
+  return "";
+}
+
+function normalizeExtractedSlots(rawSlots) {
+  const timeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
+  if (!Array.isArray(rawSlots)) return [];
+  return rawSlots.slice(0, 100).map((slot) => {
+    const subjectName = String(slot?.subjectName || "").trim().slice(0, 80);
+    if (!subjectName) return null;
+    const rawDay = Number(slot?.day);
+    const day = Number.isFinite(rawDay) ? clamp(Math.round(rawDay), 0, 6) : 0;
+    const startTime = typeof slot?.startTime === "string" && timeRe.test(slot.startTime.trim())
+      ? slot.startTime.trim()
+      : "09:00";
+    const endTime = typeof slot?.endTime === "string" && timeRe.test(slot.endTime.trim())
+      ? slot.endTime.trim()
+      : "10:00";
+    const sessionType = String(slot?.sessionType || "Lecture").trim().slice(0, 40) || "Lecture";
+    const room = String(slot?.room || "").trim().slice(0, 40);
+    return {
+      id: uid("cls"),
+      day,
+      startTime,
+      endTime,
+      subjectName,
+      sessionType,
+      room
+    };
+  }).filter(Boolean).sort((a, b) => a.day - b.day || a.startTime.localeCompare(b.startTime));
+}
+
+async function parseTimetablePhotoWithGemini(imageBuffer, mimeType) {
+  const ai = getGeminiClient();
+  const base64Data = imageBuffer.toString("base64");
+
+  const interaction = await ai.interactions.create({
+    model: "gemini-helium",
+    store: false,
+    system_instruction:
+      "You extract weekly college class timetables from photos or screenshots into structured JSON. " +
+      "Map days as integers: Monday=0, Tuesday=1, Wednesday=2, Thursday=3, Friday=4, Saturday=5, Sunday=6. " +
+      "Use 24-hour HH:MM format for startTime and endTime. " +
+      "Exclude lunch breaks, recess, free periods, and blank cells. " +
+      "Set sessionType to 'Lab', 'Tutorial', 'Practical', or 'Lecture' (default 'Lecture'). " +
+      "Extract room/lab code if shown, otherwise empty string. " +
+      "Extract weekLabel if a date range or week title is visible, otherwise empty string.",
+    input: [
+      {
+        type: "image",
+        mime_type: mimeType,
+        data: base64Data
+      },
+      {
+        type: "text",
+        text: "Read every scheduled class in this weekly timetable image and return the structured JSON schedule."
+      }
+    ],
+    response_format: {
+      type: "text",
+      mime_type: "application/json",
+      schema: {
+        type: "object",
+        properties: {
+          weekLabel: { type: "string", description: "Visible week or date range title, or empty string." },
+          slots: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                day: { type: "integer", description: "0=Mon, 1=Tue, 2=Wed, 3=Thu, 4=Fri, 5=Sat, 6=Sun" },
+                startTime: { type: "string", description: "24h HH:MM start time" },
+                endTime: { type: "string", description: "24h HH:MM end time" },
+                subjectName: { type: "string", description: "Course or subject name" },
+                sessionType: { type: "string", description: "Lecture, Lab, Tutorial, or Practical" },
+                room: { type: "string", description: "Room or lab number, or empty string" }
+              },
+              required: ["day", "startTime", "endTime", "subjectName", "sessionType", "room"]
+            }
+          }
+        },
+        required: ["weekLabel", "slots"]
+      }
+    }
+  });
+
+  const text = interaction.output_text?.trim();
+  if (!text) {
+    throw Object.assign(new Error("Could not extract schedule data from that image. Please upload a clearer photo."), { status: 422 });
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw Object.assign(new Error("Could not read structured timetable output. Please try again with a clearer photo."), { status: 422 });
+  }
+  const slots = normalizeExtractedSlots(parsed?.slots);
+  if (slots.length === 0) {
+    throw Object.assign(new Error("No classes were found in that timetable image. Try cropping closer to the grid."), { status: 422 });
+  }
+  return {
+    weekLabel: String(parsed?.weekLabel || "").trim().slice(0, 80),
+    slots
+  };
+}
+
 function sanitizeHttpUrl(url) {
   if (!url) return "";
   try {
@@ -658,7 +875,8 @@ async function handleApi(req, res, urlPath) {
       authenticated: true,
       csrfToken: auth.csrf_token,
       user: serializeUser(auth),
-      crBoard: getCrBoardPayload()
+      crBoard: getCrBoardPayload(),
+      classTimetable: getClassTimetablePayload()
     });
   }
 
@@ -738,7 +956,8 @@ async function handleApi(req, res, urlPath) {
       authenticated: true,
       csrfToken: session.csrfToken,
       user: serializeUser(created),
-      crBoard: getCrBoardPayload()
+      crBoard: getCrBoardPayload(),
+      classTimetable: getClassTimetablePayload()
     });
   }
 
@@ -769,7 +988,8 @@ async function handleApi(req, res, urlPath) {
       authenticated: true,
       csrfToken: session.csrfToken,
       user: serializeUser(user),
-      crBoard: getCrBoardPayload()
+      crBoard: getCrBoardPayload(),
+      classTimetable: getClassTimetablePayload()
     });
   }
 
@@ -944,6 +1164,92 @@ async function handleApi(req, res, urlPath) {
       if (fs.existsSync(p)) fs.unlinkSync(p);
     }
     return sendJson(res, req, 200, { crBoard: getCrBoardPayload() });
+  }
+
+  // Class Timetable: Serve current CR-uploaded photo (Any authenticated user)
+  if (method === "GET" && urlPath === "/api/timetable/photo") {
+    const row = db.prepare(`SELECT image_file, image_mime FROM class_timetable WHERE id = 1`).get();
+    if (!row?.image_file) {
+      return sendJson(res, req, 404, { error: "No timetable photo uploaded yet." });
+    }
+    const safeFile = path.basename(row.image_file);
+    const filePath = path.join(TIMETABLE_DIR, safeFile);
+    if (!fs.existsSync(filePath)) {
+      return sendJson(res, req, 404, { error: "Timetable photo not found." });
+    }
+    setSecurityHeaders(res, req);
+    res.writeHead(200, {
+      "Content-Type": row.image_mime || "image/png",
+      "Cache-Control": "no-store"
+    });
+    fs.createReadStream(filePath).pipe(res);
+    return;
+  }
+
+  // Class Timetable: CR uploads weekly photo -> Gemini extracts layout for the whole class
+  if (method === "POST" && urlPath === "/api/cr/timetable/photo") {
+    if (auth.role !== "cr") {
+      return sendJson(res, req, 403, { error: "Only the Admin-assigned Class Representative can update the weekly timetable photo." });
+    }
+    if (!checkRateLimit(`tt-scan:${auth.id}`, 10, 15 * 60 * 1000)) {
+      return sendJson(res, req, 429, { error: "Too many timetable scans. Please wait a few minutes and try again." });
+    }
+    const buf = await readBody(req, 10 * 1024 * 1024); // 10MB max
+    const mimeType = detectImageMime(buf);
+    if (!mimeType) {
+      return sendJson(res, req, 400, { error: "Please upload a valid PNG, JPEG, or WebP timetable photo." });
+    }
+
+    let extracted;
+    try {
+      extracted = await parseTimetablePhotoWithGemini(buf, mimeType);
+    } catch (err) {
+      const status = err.status || (String(err.message || "").includes("429") ? 429 : 502);
+      const message = err.status
+        ? err.message
+        : `Failed to scan timetable photo: ${err.message || "Upstream AI error."}`;
+      return sendJson(res, req, status, { error: message });
+    }
+
+    let customLabel = "";
+    try {
+      customLabel = decodeURIComponent(String(req.headers["x-week-label"] || "")).trim().slice(0, 80);
+    } catch {
+      customLabel = String(req.headers["x-week-label"] || "").trim().slice(0, 80);
+    }
+    const weekLabel = customLabel || extracted.weekLabel || "";
+    const ext = mimeType === "image/png" ? "png" : mimeType === "image/webp" ? "webp" : "jpg";
+    const fileName = `timetable-${crypto.randomUUID()}.${ext}`;
+    fs.writeFileSync(path.join(TIMETABLE_DIR, fileName), buf);
+
+    const prev = db.prepare(`SELECT image_file FROM class_timetable WHERE id = 1`).get();
+    if (prev?.image_file) {
+      const prevPath = path.join(TIMETABLE_DIR, path.basename(prev.image_file));
+      if (fs.existsSync(prevPath)) fs.unlinkSync(prevPath);
+    }
+
+    db.prepare(`
+      INSERT INTO class_timetable (id, week_label, slots_json, image_file, image_mime, updated_by_id, updated_by_name, updated_at)
+      VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        week_label = excluded.week_label,
+        slots_json = excluded.slots_json,
+        image_file = excluded.image_file,
+        image_mime = excluded.image_mime,
+        updated_by_id = excluded.updated_by_id,
+        updated_by_name = excluded.updated_by_name,
+        updated_at = excluded.updated_at
+    `).run(
+      weekLabel,
+      JSON.stringify(extracted.slots),
+      fileName,
+      mimeType,
+      auth.id,
+      auth.name,
+      new Date().toISOString()
+    );
+
+    return sendJson(res, req, 200, { classTimetable: getClassTimetablePayload() });
   }
 
   return sendJson(res, req, 404, { error: "API route not found." });

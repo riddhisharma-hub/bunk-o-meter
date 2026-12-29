@@ -1,0 +1,7 @@
+{
+  "name": "Bunk-o-Meter",
+  "description": "Smart student attendance workspace with CR-uploaded weekly timetable photo scanning and Class Rep PDF board.",
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

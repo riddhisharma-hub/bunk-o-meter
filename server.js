@@ -374,6 +374,37 @@ function normalizeSemester(rawSem) {
             createdAt: typeof entry?.createdAt === "string" ? entry.createdAt : new Date().toISOString()
           };
         }).filter((entry) => entry.subjectId)
+      : [],
+    archives: Array.isArray(sem.archives)
+      ? sem.archives.slice(0, 20).map((arch) => {
+          const total = clamp(Math.round(Number(arch?.total ?? 0)), 0, 50000);
+          const attended = clamp(Math.round(Number(arch?.attended ?? 0)), 0, total);
+          const pct = Number.isFinite(Number(arch?.pct)) ? clamp(Number(arch.pct), 0, 100) : (total > 0 ? Math.round((attended / total) * 1000) / 10 : 0);
+          const archSubjects = Array.isArray(arch?.subjects)
+            ? arch.subjects.slice(0, 60).map((s) => {
+                const sTot = clamp(Math.round(Number(s?.total ?? 0)), 0, 5000);
+                const sAtt = clamp(Math.round(Number(s?.attended ?? 0)), 0, sTot);
+                const sPct = Number.isFinite(Number(s?.pct)) ? clamp(Number(s.pct), 0, 100) : (sTot > 0 ? Math.round((sAtt / sTot) * 1000) / 10 : 0);
+                return {
+                  name: typeof s?.name === "string" && s.name.trim() ? s.name.trim().slice(0, 80) : "Subject",
+                  code: typeof s?.code === "string" ? s.code.trim().slice(0, 24) : "SUB",
+                  targetPct: clamp(Number(s?.targetPct ?? 75), 0, 100),
+                  attended: sAtt,
+                  total: sTot,
+                  pct: sPct
+                };
+              })
+            : [];
+          return {
+            id: typeof arch?.id === "string" && arch.id ? arch.id.slice(0, 80) : uid("arch"),
+            semesterName: typeof arch?.semesterName === "string" && arch.semesterName.trim() ? arch.semesterName.trim().slice(0, 80) : "Archived Semester",
+            archivedAt: typeof arch?.archivedAt === "string" ? arch.archivedAt : new Date().toISOString(),
+            attended,
+            total,
+            pct,
+            subjects: archSubjects
+          };
+        })
       : []
   };
 }
@@ -1071,6 +1102,39 @@ async function handleApi(req, res, urlPath) {
     return sendJson(res, req, 200, { user: serializeUser(updated) });
   }
 
+  // Self-service password change (verifies current password, revokes other sessions)
+  if (method === "POST" && urlPath === "/api/me/password") {
+    if (!checkRateLimit(`pw-change:${auth.id}`, 8, 15 * 60 * 1000)) {
+      return sendJson(res, req, 429, { error: "Too many password change attempts. Please wait a few minutes." });
+    }
+    const body = await readJsonBody(req);
+    const currentPassword = String(body.currentPassword || "");
+    const newPassword = String(body.newPassword || "");
+    const confirmPassword = body.confirmPassword !== undefined ? String(body.confirmPassword) : newPassword;
+
+    if (!currentPassword) {
+      return sendJson(res, req, 400, { error: "Enter your current password." });
+    }
+    if (newPassword.length < 8 || newPassword.length > 128) {
+      return sendJson(res, req, 400, { error: "New password must be between 8 and 128 characters." });
+    }
+    if (newPassword !== confirmPassword) {
+      return sendJson(res, req, 400, { error: "New passwords do not match." });
+    }
+    if (newPassword === currentPassword) {
+      return sendJson(res, req, 400, { error: "Choose a password different from your current one." });
+    }
+
+    const row = db.prepare(`SELECT password_hash FROM users WHERE id = ?`).get(auth.id);
+    if (!row || !verifyPassword(currentPassword, row.password_hash)) {
+      return sendJson(res, req, 401, { error: "Current password is incorrect." });
+    }
+
+    db.prepare(`UPDATE users SET password_hash = ? WHERE id = ?`).run(hashPassword(newPassword), auth.id);
+    db.prepare(`DELETE FROM sessions WHERE user_id = ? AND token_hash != ?`).run(auth.id, auth.token_hash);
+    return sendJson(res, req, 200, { ok: true });
+  }
+
   // Save user's semester data and UI preferences
   if (method === "PUT" && urlPath === "/api/me/state") {
     const body = await readJsonBody(req);
@@ -1293,6 +1357,59 @@ async function handleApi(req, res, urlPath) {
       JSON.stringify(extracted.slots),
       fileName,
       mimeType,
+      auth.id,
+      auth.name,
+      new Date().toISOString()
+    );
+
+    return sendJson(res, req, 200, { classTimetable: getClassTimetablePayload() });
+  }
+
+  // Class Timetable: CR can edit, add, or delete scanned slots directly
+  if (method === "PUT" && urlPath === "/api/cr/timetable/slots") {
+    if (auth.role !== "cr") {
+      return sendJson(res, req, 403, { error: "Only the Class Representative can edit timetable slots." });
+    }
+    const body = await readJsonBody(req);
+    if (!Array.isArray(body.slots)) {
+      return sendJson(res, req, 400, { error: "Slots must be an array." });
+    }
+    const timeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
+    const cleanSlots = body.slots.slice(0, 120).map((slot) => {
+      const subjectName = typeof slot?.subjectName === "string" ? slot.subjectName.trim().slice(0, 80) : "";
+      if (!subjectName) return null;
+      const startTime = typeof slot?.startTime === "string" && timeRe.test(slot.startTime) ? slot.startTime : "09:00";
+      const endTime = typeof slot?.endTime === "string" && timeRe.test(slot.endTime) ? slot.endTime : "10:00";
+      return {
+        id: typeof slot?.id === "string" && slot.id.trim() ? slot.id.trim().slice(0, 80) : uid("slot"),
+        day: clamp(Math.round(Number(slot?.day ?? 0)), 0, 6),
+        startTime,
+        endTime,
+        subjectName,
+        sessionType: typeof slot?.sessionType === "string" && slot.sessionType.trim() ? slot.sessionType.trim().slice(0, 40) : "Lecture",
+        room: typeof slot?.room === "string" ? slot.room.trim().slice(0, 40) : ""
+      };
+    }).filter(Boolean);
+
+    const existing = db.prepare(`SELECT week_label, image_file, image_mime FROM class_timetable WHERE id = 1`).get();
+    const weekLabel = body.weekLabel !== undefined
+      ? String(body.weekLabel || "").trim().slice(0, 80)
+      : (existing?.week_label || "");
+
+    db.prepare(`
+      INSERT INTO class_timetable (id, week_label, slots_json, image_file, image_mime, updated_by_id, updated_by_name, updated_at)
+      VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        week_label = excluded.week_label,
+        slots_json = excluded.slots_json,
+        updated_by_id = excluded.updated_by_id,
+        updated_by_name = excluded.updated_by_name,
+        updated_at = excluded.updated_at
+    `).run(
+      weekLabel,
+      JSON.stringify(cleanSlots),
+      existing?.image_file || null,
+      existing?.image_mime || null,
       auth.id,
       auth.name,
       new Date().toISOString()

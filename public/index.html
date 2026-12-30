@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#141415" />
+  <meta name="theme-color" content="#07162a" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Bunk-o-Meter" />
-  <title>Bunk-o-Meter — Student Attendance</title>
+  <title>Bunk-o-Meter — Course Attendance &amp; Lecture Participation Insights</title>
   <meta name="description" content="Track lecture and lab attendance, weekly timetable, assignments, and your Class Rep PDF board." />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
@@ -21,15 +21,14 @@
     <div class="auth-card">
       <div class="auth-brand">
         <div class="brand-badge" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
-            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
-            <path d="m9 10 2 2 4-4" />
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
+            <path d="M6 12v5c3 3 9 3 12 0v-5" />
           </svg>
         </div>
         <div>
-          <span class="auth-eyebrow">Attendance workspace</span>
-          <h1 class="auth-title">Bunk-o-Meter</h1>
+          <span class="auth-eyebrow">Bunk-o-Meter</span>
+          <h1 class="auth-title">Course Attendance Desk</h1>
         </div>
       </div>
 
@@ -43,15 +42,15 @@
       <!-- Sign In Form -->
       <form id="login-form" class="auth-form" autocomplete="on">
         <label class="field-group">
-          <span class="field-label">Email or roll no</span>
+          <span class="field-label">Email or Roll Number</span>
           <input type="text" id="login-id" class="field-input" required autocomplete="username" placeholder="you@college.edu or CS21B001" />
         </label>
         <label class="field-group">
           <span class="field-label">Password</span>
           <span class="password-wrap">
-            <input type="password" id="login-password" class="field-input" required autocomplete="current-password" placeholder="Password" />
+            <input type="password" id="login-password" class="field-input" required autocomplete="current-password" placeholder="••••••••" />
             <button type="button" class="pw-toggle" data-toggle-password="login-password" aria-label="Show password" aria-pressed="false">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
                 <circle cx="12" cy="12" r="3" />
               </svg>
@@ -68,12 +67,12 @@
       <!-- Register Form -->
       <form id="register-form" class="auth-form" hidden autocomplete="on">
         <label class="field-group">
-          <span class="field-label">Full name</span>
+          <span class="field-label">Full Name</span>
           <input type="text" id="reg-name" class="field-input" required maxlength="60" placeholder="Aarav Sharma" />
         </label>
         <div class="field-row">
           <label class="field-group">
-            <span class="field-label">Roll no</span>
+            <span class="field-label">Roll Number</span>
             <input type="text" id="reg-roll" class="field-input" required maxlength="32" placeholder="CS21B042" />
           </label>
           <label class="field-group">
@@ -100,7 +99,7 @@
           <span class="password-wrap">
             <input type="password" id="reg-password" class="field-input" required minlength="8" maxlength="128" autocomplete="new-password" placeholder="At least 8 characters" />
             <button type="button" class="pw-toggle" data-toggle-password="reg-password" aria-label="Show password" aria-pressed="false">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
                 <circle cx="12" cy="12" r="3" />
               </svg>
@@ -112,64 +111,72 @@
     </div>
   </div>
 
-  <!-- ==================== Main App Workspace ==================== -->
-  <div id="app-view" hidden>
-    <div class="app-shell">
-      <header class="topbar">
-        <div class="topbar-inner">
-          <div class="brand-row">
-            <div>
-              <h1 id="desk-title" class="brand-title">Bunk-o-Meter</h1>
-              <p id="desk-subtitle" class="brand-sub">Semester 1</p>
+  <!-- ==================== Main App Shell ==================== -->
+  <div id="app-view" class="app-shell" hidden>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand-row">
+          <div class="brand-copy">
+            <h1 id="desk-title" class="brand-title">Course Attendance &amp; Lecture Participation Insights</h1>
+            <p id="desk-subtitle" class="brand-sub">Semester 1</p>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <div id="sync-indicator" class="sync-indicator" aria-live="polite">
+            <span class="sync-dot" aria-hidden="true"></span>
+            <span class="sync-label">Synced</span>
+          </div>
+
+          <div class="notif-wrap">
+            <button type="button" id="notif-btn" class="notif-btn" aria-label="Alerts and deadlines" aria-expanded="false" title="Alerts & deadlines">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+                <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+              </svg>
+              <span id="notif-count" class="notif-badge" hidden>0</span>
+            </button>
+            <div id="notif-popover" class="notif-popover" hidden>
+              <div class="notif-pop-head">
+                <strong>Alerts &amp; Deadlines</strong>
+                <button type="button" id="notif-mark-read" class="text-link-btn">Mark read</button>
+              </div>
+              <div id="notif-list" class="notif-list"></div>
             </div>
           </div>
 
-          <div class="topbar-actions">
-            <button type="button" id="install-app-btn" class="btn btn-secondary btn-xs install-btn" hidden>Install App</button>
-            <span id="sync-indicator" class="sync-indicator" aria-live="polite">
-              <span class="sync-dot" aria-hidden="true"></span>
-              <span class="sync-label">Synced</span>
-            </span>
-            <button type="button" id="profile-btn" class="avatar-btn">
-              <span id="header-avatar" class="avatar-dot">ST</span>
-              <span id="header-name">Student</span>
-              <span id="header-role" class="role-chip">Student</span>
-            </button>
-          </div>
+          <button type="button" id="install-app-btn" class="btn btn-secondary btn-xs install-btn" hidden>Install</button>
+
+          <button type="button" id="profile-btn" class="avatar-btn" title="Profile & settings">
+            <span id="header-avatar" class="avatar-dot">ST</span>
+            <span id="header-name">Student</span>
+            <span id="header-role" class="role-chip">Student</span>
+          </button>
         </div>
-      </header>
+      </div>
+    </header>
 
-      <nav id="jump-bar" class="jump-bar" aria-label="Section navigation">
-        <div class="jump-bar-inner">
-          <button type="button" class="jump-pill active" data-jump="section-overview">Overview</button>
-          <button type="button" class="jump-pill" data-jump="section-timetable">Timetable</button>
-          <button type="button" class="jump-pill" data-jump="section-subjects">Subjects</button>
-          <button type="button" class="jump-pill" data-jump="section-todos">Notes</button>
-          <button type="button" class="jump-pill" data-jump="section-cr">CR Board<span id="jump-cr-dot" class="unread-dot-inline" hidden></span></button>
-        </div>
-      </nav>
+    <nav class="jump-bar" aria-label="Dashboard sections">
+      <div class="jump-bar-inner">
+        <button type="button" class="jump-pill active" data-nav="overview">Overview</button>
+        <button type="button" class="jump-pill" data-nav="timetable">Timetable</button>
+        <button type="button" class="jump-pill" data-nav="subjects">Subjects</button>
+        <button type="button" class="jump-pill" data-nav="todos">Notes &amp; To-Do</button>
+        <button type="button" class="jump-pill" data-nav="cr">CR Board <span id="jump-cr-dot" class="unread-dot-inline" hidden></span></button>
+      </div>
+    </nav>
 
-      <main class="dashboard-main">
-        <div id="sections-container" class="sections-stack"></div>
-      </main>
-    </div>
+    <main class="dashboard-main">
+      <div id="sections-container" class="sections-stack"></div>
+    </main>
 
+    <!-- Bottom Mobile Quick Nav -->
     <nav id="mobile-nav" class="mobile-nav" aria-label="Quick mobile navigation">
-      <button type="button" class="mobile-nav-btn active" data-jump="section-overview">
-        <span>Overview</span>
-      </button>
-      <button type="button" class="mobile-nav-btn" data-jump="section-timetable">
-        <span>Schedule</span>
-      </button>
-      <button type="button" class="mobile-nav-btn" data-jump="section-subjects">
-        <span>Subjects</span>
-      </button>
-      <button type="button" class="mobile-nav-btn" data-jump="section-todos">
-        <span>Deadlines</span>
-      </button>
-      <button type="button" class="mobile-nav-btn" data-jump="section-cr">
-        <span>CR Board<span id="mob-cr-dot" class="unread-dot-inline" hidden></span></span>
-      </button>
+      <button type="button" class="mobile-nav-btn active" data-nav="overview">Overview</button>
+      <button type="button" class="mobile-nav-btn" data-nav="timetable">Timetable</button>
+      <button type="button" class="mobile-nav-btn" data-nav="subjects">Subjects</button>
+      <button type="button" class="mobile-nav-btn" data-nav="todos">To-Do</button>
+      <button type="button" class="mobile-nav-btn" data-nav="cr">CR <span id="mob-cr-dot" class="unread-dot-inline" hidden></span></button>
     </nav>
   </div>
 
@@ -188,7 +195,7 @@
             <input type="text" id="prof-name" class="field-input" required maxlength="60" />
           </label>
           <label class="field-group">
-            <span class="field-label">Roll No</span>
+            <span class="field-label">Roll Number</span>
             <input type="text" id="prof-roll" class="field-input" disabled />
           </label>
         </div>
@@ -212,16 +219,63 @@
         </label>
         <div class="reminder-pref-row">
           <div>
-            <div class="field-label">Deadline reminders</div>
+            <div class="field-label">Deadline Reminders</div>
             <div id="reminder-status-text" class="overview-sub">Get notified when assignments or exams are due soon.</div>
           </div>
           <button type="button" id="enable-reminders-btn" class="btn btn-secondary btn-xs">Enable</button>
         </div>
         <div class="modal-actions">
           <button type="button" id="logout-btn" class="btn btn-outline-danger btn-sm">Sign out</button>
-          <button type="submit" class="btn btn-primary btn-sm">Save profile</button>
+          <button type="submit" class="btn btn-primary btn-sm">Save Profile</button>
         </div>
       </form>
+
+      <div class="profile-divider"></div>
+      <div class="profile-subhead">Change Password</div>
+      <div id="pw-change-msg" class="auth-error" hidden></div>
+      <form id="pw-change-form" class="auth-form">
+        <label class="field-group">
+          <span class="field-label">Current Password</span>
+          <input type="password" id="pw-current" class="field-input" required autocomplete="current-password" placeholder="Enter current password" />
+        </label>
+        <div class="field-row">
+          <label class="field-group">
+            <span class="field-label">New Password (min 8 chars)</span>
+            <input type="password" id="pw-new" class="field-input" required minlength="8" maxlength="128" autocomplete="new-password" placeholder="New password" />
+          </label>
+          <label class="field-group">
+            <span class="field-label">Confirm New Password</span>
+            <input type="password" id="pw-confirm" class="field-input" required minlength="8" maxlength="128" autocomplete="new-password" placeholder="Confirm password" />
+          </label>
+        </div>
+        <div class="modal-actions">
+          <button type="submit" id="pw-change-btn" class="btn btn-secondary btn-sm">Update Password</button>
+        </div>
+      </form>
+
+      <div class="profile-divider"></div>
+      <div class="profile-subhead-row">
+        <span class="profile-subhead">Semester Archive</span>
+        <button type="button" id="toggle-archive-form-btn" class="btn btn-secondary btn-xs">Start New Semester</button>
+      </div>
+      <p class="overview-sub" style="margin-bottom:10px;">
+        Save a snapshot of your current attendance before resetting counts for a new term.
+      </p>
+      <form id="archive-new-form" class="auth-form archive-new-form" hidden>
+        <label class="field-group">
+          <span class="field-label">New Semester Name</span>
+          <input type="text" id="archive-next-sem" class="field-input" required maxlength="60" placeholder="e.g. Semester 2" />
+        </label>
+        <label class="check-row">
+          <input type="checkbox" id="archive-clear-subjects" />
+          <span>Also clear subject list (otherwise reset counts to 0/0)</span>
+        </label>
+        <div class="modal-actions">
+          <button type="button" id="cancel-archive-btn" class="btn btn-secondary btn-xs">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-xs">Archive &amp; Reset</button>
+        </div>
+      </form>
+      <div id="archive-list" class="archive-list"></div>
     </div>
   </div>
 
@@ -329,7 +383,7 @@
           The photo is scanned automatically and converted into the weekly class layout for every student in the class.
         </p>
         <div class="modal-actions">
-          <button type="submit" id="tt-upload-submit" class="btn btn-primary btn-sm">Scan and publish timetable</button>
+          <button type="submit" id="tt-upload-submit" class="btn btn-primary btn-sm">Scan &amp; Publish</button>
         </div>
       </form>
     </div>
@@ -348,6 +402,60 @@
       <div class="tt-photo-wrap">
         <img id="tt-photo-full" class="tt-photo-full" alt="Uploaded weekly class timetable" />
       </div>
+    </div>
+  </div>
+
+  <!-- ==================== CR Timetable Slot Editor Modal ==================== -->
+  <div id="tt-slot-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="tt-slot-modal-title">
+      <div class="modal-head">
+        <h2 id="tt-slot-modal-title" class="modal-title">Edit Class Slot</h2>
+        <button type="button" class="btn btn-secondary btn-xs" data-close-modal="tt-slot-modal">Close</button>
+      </div>
+      <div id="tt-slot-error" class="auth-error" hidden></div>
+      <form id="tt-slot-form" class="auth-form">
+        <input type="hidden" id="tt-slot-id" />
+        <label class="field-group">
+          <span class="field-label">Subject Name</span>
+          <input type="text" id="tt-slot-subject" class="field-input" required maxlength="80" placeholder="e.g. Data Structures" />
+        </label>
+        <div class="field-row">
+          <label class="field-group">
+            <span class="field-label">Day</span>
+            <select id="tt-slot-day" class="field-select">
+              <option value="0">Monday</option>
+              <option value="1">Tuesday</option>
+              <option value="2">Wednesday</option>
+              <option value="3">Thursday</option>
+              <option value="4">Friday</option>
+              <option value="5">Saturday</option>
+              <option value="6">Sunday</option>
+            </select>
+          </label>
+          <label class="field-group">
+            <span class="field-label">Session Type</span>
+            <input type="text" id="tt-slot-type" class="field-input" maxlength="40" list="session-type-presets" placeholder="Lecture" />
+          </label>
+        </div>
+        <div class="field-row">
+          <label class="field-group">
+            <span class="field-label">Start Time</span>
+            <input type="time" id="tt-slot-start" class="field-input" required value="09:00" />
+          </label>
+          <label class="field-group">
+            <span class="field-label">End Time</span>
+            <input type="time" id="tt-slot-end" class="field-input" required value="10:00" />
+          </label>
+        </div>
+        <label class="field-group">
+          <span class="field-label">Room (optional)</span>
+          <input type="text" id="tt-slot-room" class="field-input" maxlength="40" placeholder="e.g. Room 302" />
+        </label>
+        <div class="modal-actions">
+          <button type="button" id="tt-slot-delete-btn" class="btn btn-outline-danger btn-sm" hidden>Delete Class</button>
+          <button type="submit" id="tt-slot-submit-btn" class="btn btn-primary btn-sm">Save Class</button>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -380,7 +488,7 @@
           <span id="pdf-preview-sub" class="overview-sub"></span>
         </div>
         <div class="pdf-modal-actions">
-          <a id="pdf-open-new" class="btn btn-secondary btn-xs" target="_blank" rel="noopener noreferrer">Open Tab</a>
+          <a id="pdf-open-new" class="btn btn-secondary btn-xs" target="_blank" rel="noopener noreferrer">Open tab</a>
           <a id="pdf-download-link" class="btn btn-primary btn-xs">Download</a>
           <button type="button" class="btn btn-secondary btn-xs" data-close-modal="pdf-preview-modal">Close</button>
         </div>
@@ -491,7 +599,7 @@
 
   <div id="offline-banner" class="offline-banner" hidden>
     <span class="offline-dot" aria-hidden="true"></span>
-    <span>Offline — showing cached shell. Changes sync when back online.</span>
+    <span>You’re offline — viewing cached copy. Changes sync when back online.</span>
   </div>
 
   <div id="toast-container" class="toast-container" aria-live="polite"></div>

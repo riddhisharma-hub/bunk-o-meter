@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const PALETTE = ["#63b8ed", "#22d3ee", "#a3e635", "#f59e0b", "#a855f7", "#10b981"];
+  const PALETTE = ["#6b9ec4", "#5ea88a", "#c99a4b", "#c97463", "#4fa3a5", "#9a8fb8"];
   const DAY_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   const DAY_FULL = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
@@ -112,16 +112,40 @@
   function makeEditIconSvg() {
     const svg = svgEl("svg", {
       viewBox: "0 0 24 24",
-      width: "13",
-      height: "13",
+      width: "16",
+      height: "16",
       fill: "none",
       stroke: "currentColor",
-      "stroke-width": "2.2",
+      "stroke-width": "1.5",
       "stroke-linecap": "round",
-      "stroke-linejoin": "round"
+      "stroke-linejoin": "round",
+      "aria-hidden": "true"
     });
     svg.appendChild(svgEl("path", { d: "M12 20h9" }));
     svg.appendChild(svgEl("path", { d: "M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" }));
+    return svg;
+  }
+
+  function makeIconSvg(name, size = 16) {
+    const paths = {
+      grip: ["M9 5h.01", "M9 12h.01", "M9 19h.01", "M15 5h.01", "M15 12h.01", "M15 19h.01"],
+      arrowLeft: ["m15 18-6-6 6-6"],
+      arrowRight: ["m9 18 6-6-6-6"]
+    };
+    const svg = svgEl("svg", {
+      viewBox: "0 0 24 24",
+      width: String(size),
+      height: String(size),
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": name === "grip" ? "2.4" : "1.5",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true"
+    });
+    for (const d of paths[name] || []) {
+      svg.appendChild(svgEl("path", { d }));
+    }
     return svg;
   }
 
@@ -372,8 +396,6 @@
   function applyUiTheme() {
     const root = document.documentElement;
     root.setAttribute("data-theme", "dark");
-    root.setAttribute("data-bg-style", "retro-dots");
-    root.setAttribute("data-card-style", "glass");
   }
 
   function setSyncState(mode, label) {
@@ -773,23 +795,23 @@
   }
 
   function makeRingWidget(st, accentColor) {
-    const r = 24;
+    const r = 26;
     const circ = 2 * Math.PI * r;
     const offset = st.total > 0 ? circ * (1 - st.pct / 100) : circ;
     const strokeColor = st.status === "safe"
-      ? "#34d399"
+      ? "#4cc38a"
       : st.status === "warn"
-        ? "#fbbf24"
+        ? "#d9a441"
         : st.status === "danger"
-          ? "#f87171"
-          : (accentColor || "#58b0ea");
+          ? "#e85d61"
+          : (accentColor || "#6b9ec4");
 
-    const svg = svgEl("svg", { class: "ring-svg", viewBox: "0 0 58 58", "aria-hidden": "true" });
-    svg.appendChild(svgEl("circle", { class: "ring-bg", cx: "29", cy: "29", r: String(r) }));
+    const svg = svgEl("svg", { class: "ring-svg", viewBox: "0 0 64 64", "aria-hidden": "true" });
+    svg.appendChild(svgEl("circle", { class: "ring-bg", cx: "32", cy: "32", r: String(r) }));
     const fg = svgEl("circle", {
       class: "ring-fg",
-      cx: "29",
-      cy: "29",
+      cx: "32",
+      cy: "32",
       r: String(r),
       "stroke-dasharray": circ.toFixed(2),
       "stroke-dashoffset": offset.toFixed(2)
@@ -801,7 +823,7 @@
       svg,
       el("div", {
         class: "ring-center",
-        text: st.total > 0 ? `${Math.round(st.pct)}%` : "—"
+        text: st.total > 0 ? `${st.pct.toFixed(1)}%` : "—"
       })
     ]);
   }
@@ -976,7 +998,7 @@
         }, [
           el("div", { class: "subject-top-stripe", "aria-hidden": "true" }),
           el("div", { class: "subject-header-row" }, [
-            el("span", { class: "grip-dots", "aria-hidden": "true", text: "⋮⋮" }),
+            el("span", { class: "grip-dots", "aria-hidden": "true" }, [makeIconSvg("grip", 16)]),
             el("h3", { class: "subject-name", text: sub.name }),
             editBtn,
             el("span", { class: "code-pill", text: sub.code || "SUB" })
@@ -1006,7 +1028,6 @@
               title: "Move left",
               "aria-label": `Move ${sub.name} left`,
               disabled: fullIdx <= 0,
-              text: "←",
               onClick: () => {
                 if (fullIdx <= 0) return;
                 const list = state.user.semesterData.subjects;
@@ -1014,14 +1035,13 @@
                 renderDashboard();
                 scheduleSave();
               }
-            }),
+            }, [makeIconSvg("arrowLeft", 16)]),
             el("button", {
               type: "button",
               class: "icon-pill",
               title: "Move right",
               "aria-label": `Move ${sub.name} right`,
               disabled: fullIdx >= allSubjects.length - 1,
-              text: "→",
               onClick: () => {
                 const list = state.user.semesterData.subjects;
                 if (fullIdx >= list.length - 1) return;
@@ -1029,7 +1049,7 @@
                 renderDashboard();
                 scheduleSave();
               }
-            }),
+            }, [makeIconSvg("arrowRight", 16)]),
             el("button", {
               type: "button",
               class: "btn btn-secondary btn-xs",
@@ -1897,7 +1917,7 @@
           }
         });
         showApp(res);
-        toast("Welcome to Bunk-o-Meter!");
+        toast("Account created");
       } catch (err) {
         errEl.textContent = err.message;
         errEl.hidden = false;

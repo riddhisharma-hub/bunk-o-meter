@@ -1,13 +1,13 @@
 {
   "id": "/",
-  "name": "Bunk-o-Meter — Smart Attendance Manager",
+  "name": "Bunk-o-Meter",
   "short_name": "Bunk-o-Meter",
-  "description": "Track lecture and lab attendance, weekly timetable, assignments, and your Class Rep PDF board.",
+  "description": "Track weighted attendance, weekly timetable, assignments, and your Class Rep PDF board.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#08182d",
-  "theme_color": "#08182d",
+  "background_color": "#141415",
+  "theme_color": "#141415",
   "orientation": "portrait-primary",
   "icons": [
     {

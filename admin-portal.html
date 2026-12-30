@@ -41,7 +41,7 @@
       <div class="card admin-header-card">
         <div>
           <span class="auth-eyebrow">Bunk-o-Meter admin</span>
-          <h1 class="auth-title">Class Representative and accounts</h1>
+          <h1 class="auth-title">Branches, Divisions, Class Reps &amp; accounts</h1>
         </div>
         <div class="admin-header-actions">
           <button type="button" id="refresh-users-btn" class="btn btn-secondary btn-sm">Refresh</button>
@@ -49,10 +49,66 @@
         </div>
       </div>
 
+      <!-- Branch Catalog Card -->
+      <div class="card admin-subcard">
+        <div class="admin-subhead">
+          <div>
+            <h2 class="section-title">College Branches</h2>
+            <p class="admin-desc">Students pick their branch once when creating an account (locked afterwards).</p>
+          </div>
+        </div>
+        <div id="admin-branches-list" class="admin-chip-grid"></div>
+        <form id="admin-add-branch-form" class="admin-branch-form">
+          <input type="text" id="adm-branch-code" class="field-input" required maxlength="24" placeholder="Code (e.g. CSE, ExTC)" />
+          <input type="text" id="adm-branch-name" class="field-input" maxlength="80" placeholder="Full name (optional)" />
+          <button type="submit" class="btn btn-primary btn-sm">Add branch</button>
+        </form>
+      </div>
+
+      <!-- Division Catalog Card -->
+      <div class="card admin-subcard">
+        <div class="admin-subhead">
+          <div>
+            <h2 class="section-title">Divisions</h2>
+            <p class="admin-desc">Students pick their division once at sign-up (locked afterwards).</p>
+          </div>
+        </div>
+        <div id="admin-divisions-list" class="admin-chip-grid"></div>
+        <form id="admin-add-div-form" class="admin-div-form">
+          <input type="text" id="adm-div-name" class="field-input" required maxlength="32" placeholder="Division (e.g. Div E)" />
+          <button type="submit" class="btn btn-primary btn-sm">Add division</button>
+        </form>
+      </div>
+
+      <!-- Active Branch + Semester + Division Classes Card -->
+      <div class="card admin-subcard">
+        <div class="admin-subhead">
+          <div>
+            <h2 class="section-title">Active Classes (Branch &middot; Semester &middot; Division)</h2>
+            <p class="admin-desc">Click any class to filter the accounts table below.</p>
+          </div>
+          <button type="button" id="admin-clear-cohort-btn" class="btn btn-secondary btn-xs" hidden>Show all</button>
+        </div>
+        <div id="admin-cohorts-list" class="admin-cohorts-grid"></div>
+      </div>
+
+      <!-- Users Table Card -->
       <div class="card">
         <p class="admin-desc">
-          Only one student can hold the Class Representative (<code>CR</code>) role at a time. Assigning a new CR revokes the previous one automatically.
+          Each Branch + Semester + Division class can have its own Class Representative (<code>CR</code>). Use <strong>Correct class</strong> only when a student chose the wrong branch or division at sign-up.
         </p>
+        <div class="admin-filter-bar admin-filter-bar-4">
+          <select id="admin-filter-branch" class="field-select">
+            <option value="">All branches</option>
+          </select>
+          <select id="admin-filter-sem" class="field-select">
+            <option value="">All semesters</option>
+          </select>
+          <select id="admin-filter-div" class="field-select">
+            <option value="">All divisions</option>
+          </select>
+          <input type="search" id="admin-filter-search" class="field-input" placeholder="Search roll no, name, or email..." />
+        </div>
         <div id="admin-msg" class="auth-error" hidden></div>
         <div class="admin-table-wrap">
           <table class="admin-table">
@@ -60,7 +116,7 @@
               <tr>
                 <th>Roll no</th>
                 <th>Name</th>
-                <th>Department / Semester</th>
+                <th>Branch / Semester / Div</th>
                 <th>Role</th>
                 <th>Email</th>
                 <th>Action</th>
@@ -72,6 +128,46 @@
       </div>
     </section>
   </main>
+
+  <!-- Correct Branch / Division / Semester Modal -->
+  <div id="adm-cohort-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="adm-cohort-title">
+      <div class="modal-head">
+        <h2 id="adm-cohort-title" class="modal-title">Correct branch / division</h2>
+        <button type="button" class="btn btn-secondary btn-xs" id="adm-cohort-close">Close</button>
+      </div>
+      <div id="adm-cohort-error" class="auth-error" hidden></div>
+      <form id="adm-cohort-form" class="auth-form">
+        <input type="hidden" id="adm-cohort-user-id" />
+        <p id="adm-cohort-desc" class="overview-sub"></p>
+        <div class="field-row">
+          <label class="field-group">
+            <span class="field-label">Branch</span>
+            <select id="adm-cohort-branch" class="field-select" required></select>
+          </label>
+          <label class="field-group">
+            <span class="field-label">Division</span>
+            <select id="adm-cohort-div" class="field-select" required></select>
+          </label>
+        </div>
+        <label class="field-group">
+          <span class="field-label">Semester</span>
+          <select id="adm-cohort-sem" class="field-select" required></select>
+        </label>
+        <label class="check-row" id="adm-cohort-confirm-row">
+          <input type="checkbox" id="adm-cohort-confirm-mistake" />
+          <span>Confirm the student chose the wrong branch or division at sign-up</span>
+        </label>
+        <label class="field-group">
+          <span class="field-label">Correction note (optional)</span>
+          <input type="text" id="adm-cohort-reason" class="field-input" maxlength="200" placeholder="e.g. Verified against college ID — Div B, not Div A" />
+        </label>
+        <div class="modal-actions">
+          <button type="submit" class="btn btn-primary btn-sm">Save correction</button>
+        </div>
+      </form>
+    </div>
+  </div>
 
   <!-- Reset Password Modal -->
   <div id="adm-reset-modal" class="modal-backdrop" hidden>

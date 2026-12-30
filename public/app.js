@@ -53,9 +53,126 @@
     deferredInstallPrompt: null,
     crLastSeenIso: "",
     activeSearchChip: "Subjects",
-    whatIfOpen: {},
-    whatIfDelta: {}
+    branches: [],
+    divisions: ["Div A", "Div B", "Div C", "Div D"],
+    semesters: ["Semester 1", "Semester 2", "Semester 3", "Semester 4", "Semester 5", "Semester 6", "Semester 7", "Semester 8"]
   };
+
+  function getCohortLabel() {
+    if (!state.user) return "";
+    if (state.user.cohortLabel) return state.user.cohortLabel;
+    const parts = [state.user.department || "General", state.user.semester || "Semester 1"];
+    if (state.user.division) parts.push(state.user.division);
+    return parts.join(" · ");
+  }
+
+  function populateBranchSelect(selectEl, selectedValue = "", includePlaceholder = false) {
+    if (!selectEl) return;
+    selectEl.replaceChildren();
+    if (includePlaceholder) {
+      const ph = document.createElement("option");
+      ph.value = "";
+      ph.textContent = "Select branch";
+      selectEl.appendChild(ph);
+    }
+    const list = Array.isArray(state.branches) ? state.branches : [];
+    let matched = false;
+    for (const b of list) {
+      const opt = document.createElement("option");
+      opt.value = b.code;
+      opt.textContent = b.name && b.name.toLowerCase() !== b.code.toLowerCase()
+        ? `${b.code} — ${b.name}`
+        : b.code;
+      if (selectedValue && b.code.toLowerCase() === String(selectedValue).toLowerCase()) {
+        opt.selected = true;
+        matched = true;
+      }
+      selectEl.appendChild(opt);
+    }
+    if (selectedValue && !matched) {
+      const extra = document.createElement("option");
+      extra.value = selectedValue;
+      extra.textContent = selectedValue;
+      extra.selected = true;
+      selectEl.appendChild(extra);
+    }
+    if (!selectedValue && !includePlaceholder && selectEl.options.length > 0) {
+      selectEl.options[0].selected = true;
+    }
+  }
+
+  function populateDivisionSelect(selectEl, selectedValue = "", includePlaceholder = false) {
+    if (!selectEl) return;
+    selectEl.replaceChildren();
+    if (includePlaceholder) {
+      const ph = document.createElement("option");
+      ph.value = "";
+      ph.textContent = "Select division";
+      selectEl.appendChild(ph);
+    }
+    const list = Array.isArray(state.divisions) && state.divisions.length > 0
+      ? state.divisions
+      : ["Div A", "Div B", "Div C", "Div D"];
+    let matched = false;
+    for (const d of list) {
+      const opt = document.createElement("option");
+      opt.value = d;
+      opt.textContent = d;
+      if (selectedValue && d.toLowerCase() === String(selectedValue).toLowerCase()) {
+        opt.selected = true;
+        matched = true;
+      }
+      selectEl.appendChild(opt);
+    }
+    if (selectedValue && !matched) {
+      const extra = document.createElement("option");
+      extra.value = selectedValue;
+      extra.textContent = selectedValue;
+      extra.selected = true;
+      selectEl.appendChild(extra);
+    }
+    if (!selectedValue && !includePlaceholder && selectEl.options.length > 0) {
+      selectEl.options[0].selected = true;
+    }
+  }
+
+  function populateSemesterSelect(selectEl, selectedValue = "Semester 1") {
+    if (!selectEl) return;
+    selectEl.replaceChildren();
+    const list = Array.isArray(state.semesters) && state.semesters.length > 0
+      ? state.semesters
+      : ["Semester 1", "Semester 2", "Semester 3", "Semester 4", "Semester 5", "Semester 6", "Semester 7", "Semester 8"];
+    let matched = false;
+    for (const sem of list) {
+      const opt = document.createElement("option");
+      opt.value = sem;
+      opt.textContent = sem;
+      if (selectedValue && sem.toLowerCase() === String(selectedValue).toLowerCase()) {
+        opt.selected = true;
+        matched = true;
+      }
+      selectEl.appendChild(opt);
+    }
+    if (selectedValue && !matched) {
+      const extra = document.createElement("option");
+      extra.value = selectedValue;
+      extra.textContent = selectedValue;
+      extra.selected = true;
+      selectEl.appendChild(extra);
+    }
+  }
+
+  async function loadBranchesCatalog() {
+    try {
+      const data = await fetch("/api/branches", { credentials: "same-origin" }).then((r) => r.json());
+      if (Array.isArray(data.branches)) state.branches = data.branches;
+      if (Array.isArray(data.divisions) && data.divisions.length > 0) state.divisions = data.divisions;
+      if (Array.isArray(data.semesters) && data.semesters.length > 0) state.semesters = data.semesters;
+    } catch {}
+    populateBranchSelect(document.getElementById("reg-dept"), "", true);
+    populateDivisionSelect(document.getElementById("reg-div"), "", true);
+    populateSemesterSelect(document.getElementById("reg-sem"), "Semester 1");
+  }
 
   /* ==================== API Helper ==================== */
   async function apiFetch(url, options = {}) {
@@ -312,47 +429,6 @@
     if (sBadge) {
       sBadge.hidden = !hasUnread;
       sBadge.textContent = String(unreadCr);
-    }
-    updateNotificationBell();
-  }
-
-  function updateNotificationBell() {
-    const countEl = document.getElementById("notif-count");
-    const listEl = document.getElementById("notif-list");
-    if (!countEl || !listEl || !state.user) return;
-
-    const unreadCrNotes = (state.crBoard?.notes || []).filter((n) => isCrNoteUnread(n));
-    const soonDeadlines = (state.user.semesterData?.personalNotes || []).filter((n) => {
-      if (n.done || !n.dueDate) return false;
-      const d = daysUntil(n.dueDate);
-      return d !== null && d <= 3;
-    }).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
-
-    const totalAlerts = unreadCrNotes.length + soonDeadlines.length;
-    countEl.hidden = totalAlerts === 0;
-    countEl.textContent = String(totalAlerts);
-
-    listEl.replaceChildren();
-    if (totalAlerts === 0) {
-      listEl.appendChild(el("div", { class: "notif-item" }, [
-        el("span", { text: "You're all caught up." }),
-        el("span", { class: "notif-item-meta", text: "No urgent deadlines or unread CR notes." })
-      ]));
-      return;
-    }
-
-    for (const d of soonDeadlines.slice(0, 4)) {
-      const badge = formatDueBadge(d.dueDate, false);
-      listEl.appendChild(el("div", { class: "notif-item" }, [
-        el("strong", { text: d.text }),
-        el("span", { class: "notif-item-meta", text: `${badge ? badge.text : d.dueDate} • ${d.subjectTag || d.kind || "Deadline"}` })
-      ]));
-    }
-    for (const n of unreadCrNotes.slice(0, 4)) {
-      listEl.appendChild(el("div", { class: "notif-item" }, [
-        el("strong", { text: n.title || "New Class Rep Note" }),
-        el("span", { class: "notif-item-meta", text: `CR Board • ${n.subjectTag || "General"}` })
-      ]));
     }
   }
 
@@ -631,11 +707,8 @@
         ? "Course Attendance & Lecture Participation Insights"
         : titleText;
     }
-    if (subEl) subEl.textContent = state.user.semesterData?.semesterName || state.user.semester || "Semester 1";
-    if (avEl) {
-      avEl.textContent = getInitials(state.user.name);
-      avEl.style.background = "";
-    }
+    if (subEl) subEl.textContent = getCohortLabel() || state.user.semesterData?.semesterName || state.user.semester || "Semester 1";
+    if (avEl) avEl.textContent = getInitials(state.user.name);
     if (nameEl) nameEl.textContent = state.user.name || "Student";
     if (roleEl) roleEl.textContent = state.user.role === "cr" ? "CR" : "Student";
   }
@@ -684,7 +757,7 @@
         el("div", { class: "kpi-card" }, [
           el("div", { class: "kpi-label", text: "Your Account" }),
           el("div", { class: "kpi-value", text: String(state.user.rollNo || "—") }),
-          el("div", { class: "kpi-hint", text: `${state.user.department || "General"} • ${roleLabel}` })
+          el("div", { class: "kpi-hint", text: `${getCohortLabel()} • ${roleLabel}` })
         ]),
         el("div", { class: "kpi-card" }, [
           el("div", { class: "kpi-label", text: "Class Rep Notes" }),
@@ -709,48 +782,7 @@
               onClick: () => scrollToSection("section-todos")
             })
           ])
-        : null,
-      buildSubjectComparisonChart()
-    ]);
-  }
-
-  function buildSubjectComparisonChart() {
-    const subjects = state.user?.semesterData?.subjects || [];
-    if (subjects.length === 0) return null;
-    const rows = subjects.map((sub) => {
-      const st = calcSubjectStats(sub);
-      const fillWidth = st.total > 0 ? Math.min(100, Math.max(2, st.pct)) : 0;
-      const targetPos = Math.min(100, Math.max(0, st.target));
-      const tone = st.status === "safe" || st.status === "warn" || st.status === "danger" ? st.status : "neutral";
-      return el("button", {
-        type: "button",
-        class: "compare-row",
-        title: `Jump to ${sub.name} (${st.target}% target)`,
-        onClick: () => {
-          const card = document.getElementById(`subject-card-${sub.id}`);
-          if (card) card.scrollIntoView({ behavior: "smooth", block: "center" });
-          else scrollToSection("section-subjects");
-        }
-      }, [
-        el("span", { class: "compare-label", text: sub.name }),
-        el("span", { class: "compare-track" }, [
-          el("span", { class: `compare-fill ${tone}`, style: `width:${fillWidth.toFixed(1)}%;` }),
-          el("span", {
-            class: "compare-target-line",
-            style: `left:${targetPos.toFixed(1)}%;`,
-            title: `Target ${st.target}%`
-          })
-        ]),
-        el("span", { class: "compare-val", text: st.total > 0 ? `${st.pct.toFixed(0)}%` : "—" })
-      ]);
-    });
-
-    return el("div", { class: "compare-chart-card" }, [
-      el("div", { class: "compare-chart-head" }, [
-        el("span", { class: "compare-chart-title", text: "Subject Attendance Comparison" }),
-        el("span", { class: "compare-chart-legend", text: "White marker shows each subject's target %" })
-      ]),
-      el("div", { class: "compare-rows" }, rows)
+        : null
     ]);
   }
 
@@ -779,23 +811,6 @@
     document.getElementById("tt-photo-modal-sub").textContent = subParts.join(" • ");
     document.getElementById("tt-photo-full").src = `/api/timetable/photo?v=${encodeURIComponent(tt.photoVersion || Date.now())}`;
     openModal("tt-photo-modal");
-  }
-
-  function openTimetableSlotModal(slot = null) {
-    const isEdit = Boolean(slot);
-    const errEl = document.getElementById("tt-slot-error");
-    errEl.hidden = true;
-    errEl.textContent = "";
-    document.getElementById("tt-slot-modal-title").textContent = isEdit ? "Edit Class Slot" : "Add Class Slot";
-    document.getElementById("tt-slot-id").value = isEdit ? slot.id : "";
-    document.getElementById("tt-slot-subject").value = isEdit ? (slot.subjectName || "") : "";
-    document.getElementById("tt-slot-day").value = String(isEdit ? slot.day : state.selectedDay);
-    document.getElementById("tt-slot-type").value = isEdit ? (slot.sessionType || "Lecture") : "Lecture";
-    document.getElementById("tt-slot-start").value = isEdit ? (slot.startTime || "09:00") : "09:00";
-    document.getElementById("tt-slot-end").value = isEdit ? (slot.endTime || "10:00") : "10:00";
-    document.getElementById("tt-slot-room").value = isEdit ? (slot.room || "") : "";
-    document.getElementById("tt-slot-delete-btn").hidden = !isEdit;
-    openModal("tt-slot-modal");
   }
 
   function renderTimetableSection() {
@@ -889,27 +904,7 @@
                 mutateSession(sub.id, ses.id, 0, 1, "absent", slot.id);
               }
             }));
-            actionBtns.push(el("button", {
-              type: "button",
-              class: "btn btn-secondary btn-xs",
-              text: "Cancelled",
-              title: "Mark cancelled or holiday (doesn't count toward totals)",
-              onClick: () => {
-                const { sub, ses } = findOrCreateSubjectForSlot(slot);
-                mutateSession(sub.id, ses.id, 0, 0, "cancelled", slot.id);
-                toast(`${slot.subjectName} marked cancelled`);
-              }
-            }));
           }
-        }
-
-        if (isCr) {
-          actionBtns.push(el("button", {
-            type: "button",
-            class: "btn btn-secondary btn-xs",
-            text: "Edit",
-            onClick: () => openTimetableSlotModal(slot)
-          }));
         }
 
         const toneClass = ["tone-pink", "tone-blue", "tone-yellow"][i % 3];
@@ -941,12 +936,6 @@
     if (isCr) {
       headActions.push(el("button", {
         type: "button",
-        class: "btn btn-secondary btn-sm",
-        text: "+ Add Class",
-        onClick: () => openTimetableSlotModal(null)
-      }));
-      headActions.push(el("button", {
-        type: "button",
         class: "btn btn-primary btn-sm",
         text: tt.hasPhoto ? "Update Photo" : "Upload Photo",
         onClick: () => {
@@ -963,14 +952,14 @@
       }));
     }
 
-    const metaParts = [];
+    const metaParts = [getCohortLabel()];
     if (tt.weekLabel) metaParts.push(tt.weekLabel);
     if (tt.updatedByName) metaParts.push(`Updated by ${tt.updatedByName}`);
     const dateShort = formatShortDate(tt.updatedAt);
     if (dateShort) metaParts.push(dateShort);
-    const subtitle = metaParts.length > 0
+    const subtitle = metaParts.length > 1
       ? metaParts.join(" • ")
-      : "Updated weekly by your Class Rep from a timetable photo.";
+      : `${getCohortLabel()} • Updated weekly by your Class Rep from a timetable photo.`;
 
     return el("section", { id: "section-timetable", class: "card desk-section" }, [
       el("div", { class: "section-head" }, [
@@ -1203,21 +1192,14 @@
           ]));
         }
 
-        const gripHandle = el("span", {
-          class: "grip-dots drag-handle",
-          title: "Drag to reorder subject",
-          "aria-label": `Reorder ${sub.name}`
-        }, [makeIconSvg("grip", 16)]);
-
         const cardEl = el("article", {
           id: `subject-card-${sub.id}`,
           class: "subject-card",
-          style: `--card-accent:${accent};`,
-          draggable: "false"
+          style: `--card-accent:${accent};`
         }, [
           el("div", { class: "subject-top-stripe", "aria-hidden": "true" }),
           el("div", { class: "subject-header-row" }, [
-            gripHandle,
+            el("span", { class: "grip-dots", "aria-hidden": "true" }, [makeIconSvg("grip", 16)]),
             el("h3", { class: "subject-name", text: sub.name }),
             editBtn,
             el("span", { class: "code-pill", text: sub.code || "SUB" })
@@ -1366,7 +1348,6 @@
               ])
             : null,
           sessionsPanel,
-          buildWhatIfPlanner(sub, st),
           el("button", {
             type: "button",
             class: "add-session-btn",
@@ -1380,133 +1361,8 @@
           })
         ]);
 
-        // Wire drag-and-drop strictly when dragging from the grip handle
-        gripHandle.addEventListener("pointerdown", () => {
-          cardEl.setAttribute("draggable", "true");
-        });
-        const disableDrag = () => cardEl.setAttribute("draggable", "false");
-        gripHandle.addEventListener("pointerup", disableDrag);
-        cardEl.addEventListener("dragstart", (e) => {
-          state.dragSubjectId = sub.id;
-          cardEl.classList.add("dragging");
-          if (e.dataTransfer) {
-            e.dataTransfer.effectAllowed = "move";
-            e.dataTransfer.setData("text/plain", sub.id);
-          }
-        });
-        cardEl.addEventListener("dragend", () => {
-          state.dragSubjectId = null;
-          cardEl.classList.remove("dragging");
-          cardEl.setAttribute("draggable", "false");
-          grid.querySelectorAll(".subject-card.drag-over").forEach((c) => c.classList.remove("drag-over"));
-        });
-        cardEl.addEventListener("dragover", (e) => {
-          if (!state.dragSubjectId || state.dragSubjectId === sub.id) return;
-          e.preventDefault();
-          if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-          cardEl.classList.add("drag-over");
-        });
-        cardEl.addEventListener("dragleave", () => {
-          cardEl.classList.remove("drag-over");
-        });
-        cardEl.addEventListener("drop", (e) => {
-          e.preventDefault();
-          cardEl.classList.remove("drag-over");
-          const fromId = state.dragSubjectId || (e.dataTransfer ? e.dataTransfer.getData("text/plain") : "");
-          if (!fromId || fromId === sub.id) return;
-          const list = state.user.semesterData.subjects;
-          const fromIdx = list.findIndex((s) => s.id === fromId);
-          const toIdx = list.findIndex((s) => s.id === sub.id);
-          if (fromIdx === -1 || toIdx === -1) return;
-          const [moved] = list.splice(fromIdx, 1);
-          list.splice(toIdx, 0, moved);
-          state.dragSubjectId = null;
-          renderDashboard();
-          scheduleSave();
-          toast(`Moved ${moved.name}`);
-        });
-
         grid.appendChild(cardEl);
       }
-    }
-
-    function buildWhatIfPlanner(sub, st) {
-      const isOpen = Boolean(state.whatIfOpen[sub.id]);
-      const currentDelta = Number(state.whatIfDelta[sub.id] || 0);
-
-      const readoutText = el("span", {});
-      const readoutBadge = el("span", { class: "badge badge-neutral" });
-
-      function updateProjection(delta) {
-        const d = Math.round(Number(delta) || 0);
-        state.whatIfDelta[sub.id] = d;
-        const projTotal = st.total + Math.abs(d);
-        const projAtt = d > 0 ? st.attended + d : st.attended;
-        const actionLabel = d === 0
-          ? "No change"
-          : d > 0
-            ? `Attend next ${d}`
-            : `Skip next ${Math.abs(d)}`;
-
-        if (projTotal === 0) {
-          readoutText.textContent = `${actionLabel} → —`;
-          readoutBadge.className = "badge badge-neutral";
-          readoutBadge.textContent = "No Data";
-          return;
-        }
-        const pct = (projAtt / projTotal) * 100;
-        readoutText.textContent = `${actionLabel} → ${pct.toFixed(1)}%`;
-        if (pct >= st.target + 5) {
-          readoutBadge.className = "badge badge-safe";
-          readoutBadge.textContent = "Safe";
-        } else if (pct >= st.target) {
-          readoutBadge.className = "badge badge-warn";
-          readoutBadge.textContent = "Caution";
-        } else {
-          readoutBadge.className = "badge badge-danger";
-          readoutBadge.textContent = "At Risk";
-        }
-      }
-
-      const slider = el("input", {
-        type: "range",
-        class: "whatif-slider",
-        min: "-10",
-        max: "10",
-        step: "1",
-        value: String(currentDelta),
-        "aria-label": `Simulate skipping or attending classes for ${sub.name}`
-      });
-      slider.addEventListener("input", () => updateProjection(slider.value));
-      updateProjection(currentDelta);
-
-      const panel = el("div", { class: "whatif-panel", hidden: !isOpen }, [
-        el("div", { class: "whatif-slider-row" }, [
-          el("span", { class: "whatif-bound", text: "-10" }),
-          slider,
-          el("span", { class: "whatif-bound", text: "+10" })
-        ]),
-        el("div", { class: "whatif-readout" }, [readoutText, readoutBadge])
-      ]);
-
-      const chevron = el("span", { text: isOpen ? "−" : "+" });
-      const toggleBtn = el("button", {
-        type: "button",
-        class: "whatif-toggle",
-        "aria-expanded": String(isOpen),
-        onClick: () => {
-          const next = !panel.hidden;
-          panel.hidden = next;
-          state.whatIfOpen[sub.id] = !next;
-          toggleBtn.setAttribute("aria-expanded", String(!next));
-          chevron.textContent = !next ? "−" : "+";
-        }
-      }, [
-        el("span", { text: "What-If Planner (skip / attend)" }),
-        chevron
-      ]);
-
-      return el("div", { class: "whatif-box" }, [toggleBtn, panel]);
     }
 
     searchInput.addEventListener("input", () => {
@@ -1516,52 +1372,15 @@
 
     populateSubjectCards();
 
-    const syncFromTimetable = () => {
-      const slots = Array.isArray(state.classTimetable?.slots) ? state.classTimetable.slots : [];
-      if (slots.length === 0) {
-        toast("No class timetable uploaded yet", true);
-        return;
-      }
-      const beforeSubs = state.user.semesterData.subjects.length;
-      const beforeSes = state.user.semesterData.subjects.reduce((sum, s) => sum + (s.sessions?.length || 0), 0);
-      for (const slot of slots) {
-        if (!slot?.subjectName) continue;
-        findOrCreateSubjectForSlot(slot);
-      }
-      const addedSubs = state.user.semesterData.subjects.length - beforeSubs;
-      const addedSes = state.user.semesterData.subjects.reduce((sum, s) => sum + (s.sessions?.length || 0), 0) - beforeSes;
-      if (addedSubs === 0 && addedSes === 0) {
-        toast("All timetable subjects are already synced");
-        return;
-      }
-      renderDashboard();
-      scheduleSave();
-      const parts = [];
-      if (addedSubs > 0) parts.push(`${addedSubs} subject${addedSubs === 1 ? "" : "s"}`);
-      if (addedSes > 0) parts.push(`${addedSes} session${addedSes === 1 ? "" : "s"}`);
-      toast(`Synced ${parts.join(" & ")} from timetable`);
-    };
-
-    const headBtns = [];
-    if ((state.classTimetable?.slots || []).length > 0) {
-      headBtns.push(el("button", {
-        type: "button",
-        class: "btn btn-secondary btn-sm",
-        text: "Sync from Timetable",
-        onClick: syncFromTimetable
-      }));
-    }
-    headBtns.push(el("button", {
-      type: "button",
-      class: "btn btn-primary btn-sm",
-      text: "+ Add Subject",
-      onClick: () => openSubjectModal(null)
-    }));
-
     return el("section", { id: "section-subjects", class: "desk-section" }, [
       el("div", { class: "section-head" }, [
         el("h2", { class: "section-title", text: `Subjects & Attendance (${allSubjects.length})` }),
-        el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;" }, headBtns)
+        el("button", {
+          type: "button",
+          class: "btn btn-primary btn-sm",
+          text: "+ Add Subject",
+          onClick: () => openSubjectModal(null)
+        })
       ]),
       el("div", { class: "subjects-toolbar" }, [
         segPills,
@@ -1755,38 +1574,6 @@
       }
     }
 
-    const upcomingExams = notes
-      .filter((n) => !n.done && n.kind === "exam" && n.dueDate)
-      .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
-
-    const examStrip = upcomingExams.length > 0
-      ? el("div", { class: "exam-countdown-strip" }, [
-          el("div", { class: "exam-strip-label", text: "Exam Countdown" }),
-          el("div", { class: "exam-countdown-row" }, upcomingExams.slice(0, 6).map((ex) => {
-            const diff = daysUntil(ex.dueDate);
-            const daysText = diff === null
-              ? ex.dueDate
-              : diff < 0
-                ? `${Math.abs(diff)}d ago`
-                : diff === 0
-                  ? "Today"
-                  : diff === 1
-                    ? "Tomorrow"
-                    : `${diff}d left`;
-            const urgencyCls = diff !== null && diff <= 0
-              ? "urgent"
-              : diff !== null && diff <= 3
-                ? "soon"
-                : "";
-            return el("div", { class: `exam-chip ${urgencyCls}` }, [
-              el("span", { class: "exam-chip-days", text: daysText }),
-              el("span", { class: "exam-chip-title", text: ex.text }),
-              ex.subjectTag ? el("span", { class: "exam-chip-tag", text: ex.subjectTag }) : null
-            ]);
-          }))
-        ])
-      : null;
-
     const doneCount = notes.filter((n) => n.done).length;
     return el("section", { id: "section-todos", class: "card desk-section" }, [
       el("div", { class: "section-head" }, [
@@ -1804,7 +1591,6 @@
             })
           : null
       ]),
-      examStrip,
       form,
       notes.length > 0 ? filterBar : null,
       list
@@ -1847,8 +1633,8 @@
     const isCr = state.user.role === "cr";
     const unreadCount = countUnreadCrNotes();
     const crLabel = board.currentCr
-      ? `Managed by ${board.currentCr.name} (${board.currentCr.rollNo})`
-      : "No Class Representative assigned yet.";
+      ? `${getCohortLabel()} • Managed by ${board.currentCr.name} (${board.currentCr.rollNo})`
+      : `${getCohortLabel()} • No Class Representative assigned yet.`;
 
     const actions = [];
     if (unreadCount > 0) {
@@ -1940,39 +1726,6 @@
             text: "Open Link"
           }));
         }
-        const alreadySaved = (state.user.semesterData?.personalNotes || []).some(
-          (t) => String(t.text || "").trim().toLowerCase() === String(n.title || "").trim().toLowerCase()
-            && (t.dueDate || "") === (n.dueDate || "")
-        );
-        cardActions.push(el("button", {
-          type: "button",
-          class: `btn ${alreadySaved ? "btn-secondary" : "btn-safe"} btn-xs`,
-          disabled: alreadySaved,
-          text: alreadySaved ? "Saved ✓" : "Save to To-Do",
-          onClick: () => {
-            if (alreadySaved) return;
-            const titleLower = String(n.title || "").toLowerCase();
-            const inferredKind = /\b(exam|quiz|midterm|mid-sem|end-sem|final|test|viva)\b/.test(titleLower)
-              ? "exam"
-              : /\b(assign|assignment|lab|submit|submission|homework|hw|project|record)\b/.test(titleLower)
-                ? "assignment"
-                : "task";
-            ensureCollections();
-            state.user.semesterData.personalNotes.unshift({
-              id: uid("todo"),
-              text: String(n.title || "Class Rep Note").slice(0, 300),
-              done: false,
-              kind: inferredKind,
-              priority: n.pinned ? "high" : "normal",
-              subjectTag: n.subjectTag && n.subjectTag !== "General" ? String(n.subjectTag).slice(0, 32) : "",
-              dueDate: n.dueDate || "",
-              createdAt: new Date().toISOString()
-            });
-            renderDashboard();
-            scheduleSave();
-            toast(`Saved to To-Do as ${inferredKind}`);
-          }
-        }));
         if (isCr) {
           cardActions.push(el("button", {
             type: "button",
@@ -2151,108 +1904,48 @@
     openModal("subject-modal");
   }
 
-  function renderArchiveList() {
-    const wrap = document.getElementById("archive-list");
-    if (!wrap || !state.user) return;
-    ensureCollections();
-    const list = state.user.semesterData.archives || [];
-    wrap.replaceChildren();
-    if (list.length === 0) {
-      wrap.appendChild(el("div", { class: "overview-sub", text: "No archived semesters yet." }));
-      return;
-    }
-    for (const arch of list) {
-      const dateStr = formatShortDate(arch.archivedAt);
-      const pctStr = arch.total > 0 ? `${Number(arch.pct).toFixed(1)}%` : "—";
-      wrap.appendChild(el("div", { class: "archive-item" }, [
-        el("div", { class: "archive-meta" }, [
-          el("strong", { text: arch.semesterName }),
-          el("span", { text: `${pctStr} • ${arch.attended}/${arch.total} • ${(arch.subjects || []).length} subjects${dateStr ? ` • ${dateStr}` : ""}` })
-        ]),
-        el("div", { class: "archive-actions" }, [
-          el("button", {
-            type: "button",
-            class: "btn btn-secondary btn-xs",
-            text: "CSV",
-            onClick: () => exportArchiveCsv(arch)
-          }),
-          el("button", {
-            type: "button",
-            class: "btn btn-outline-danger btn-xs",
-            text: "Delete",
-            onClick: () => {
-              const removed = JSON.parse(JSON.stringify(arch));
-              const idx = list.indexOf(arch);
-              state.user.semesterData.archives = list.filter((a) => a.id !== arch.id);
-              renderArchiveList();
-              scheduleSave();
-              toast(`Removed archive "${removed.semesterName}"`, false, "Undo", () => {
-                const arr = state.user.semesterData.archives;
-                arr.splice(Math.min(Math.max(0, idx), arr.length), 0, removed);
-                renderArchiveList();
-                scheduleSave();
-              });
-            }
-          })
-        ])
-      ]));
-    }
-  }
-
-  function exportArchiveCsv(arch) {
-    const escapeCsv = (val) => {
-      const s = String(val ?? "");
-      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-    };
-    const rows = [["Semester", "Subject", "Code", "Target %", "Attended", "Total", "Attendance %"]];
-    for (const s of arch.subjects || []) {
-      rows.push([
-        arch.semesterName,
-        s.name || "",
-        s.code || "",
-        s.targetPct ?? 75,
-        s.attended ?? 0,
-        s.total ?? 0,
-        (s.total ?? 0) > 0 ? Number(s.pct || 0).toFixed(1) : "N/A"
-      ]);
-    }
-    const csv = rows.map((r) => r.map(escapeCsv).join(",")).join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    const safeName = String(arch.semesterName || "semester").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-    link.download = `archive-${safeName || "semester"}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
-    toast(`Exported ${arch.semesterName}`);
-  }
-
-  function openProfileModal() {
+  async function openProfileModal() {
     if (!state.user) return;
+    if (!Array.isArray(state.branches) || state.branches.length === 0) {
+      await loadBranchesCatalog();
+    }
     const msg = document.getElementById("profile-msg");
     msg.hidden = true;
     msg.textContent = "";
-    const pwMsg = document.getElementById("pw-change-msg");
-    if (pwMsg) {
-      pwMsg.hidden = true;
-      pwMsg.classList.remove("ok-banner");
-      pwMsg.textContent = "";
-    }
-    document.getElementById("pw-change-form")?.reset();
-    const archForm = document.getElementById("archive-new-form");
-    if (archForm) archForm.hidden = true;
     document.getElementById("prof-name").value = state.user.name || "";
     document.getElementById("prof-roll").value = state.user.rollNo || "";
     document.getElementById("prof-email").value = state.user.email || "";
-    document.getElementById("prof-dept").value = state.user.department || "";
-    document.getElementById("prof-sem").value = state.user.semester || "";
+    populateBranchSelect(document.getElementById("prof-dept"), state.user.department || "", false);
+    populateDivisionSelect(document.getElementById("prof-div"), state.user.division || "Div A", false);
+    populateSemesterSelect(document.getElementById("prof-sem"), state.user.semester || "Semester 1");
     document.getElementById("prof-target").value = state.user.defaultTargetPct ?? 75;
+    updateProfileSemesterNotice();
     updateReminderUi();
-    renderArchiveList();
     openModal("profile-modal");
+  }
+
+  function updateProfileSemesterNotice() {
+    const hint = document.getElementById("prof-cohort-hint");
+    const warn = document.getElementById("prof-div-promote-warn");
+    const semSelect = document.getElementById("prof-sem");
+    if (!state.user || !hint || !warn || !semSelect) return;
+    if (state.user.role === "cr") {
+      const divLabel = `${state.user.department} · ${state.user.division || "Div A"}`;
+      hint.textContent = `You are the Class Rep for ${divLabel}. Branch and division stay locked, and changing semester updates everyone in your division while keeping you as CR.`;
+      const nextSem = semSelect.value;
+      const changed = nextSem && nextSem.toLowerCase() !== String(state.user.semester || "").toLowerCase();
+      if (changed) {
+        warn.textContent = `Heads up: saving will move all students in ${divLabel} from ${state.user.semester} to ${nextSem}.`;
+        warn.hidden = false;
+      } else {
+        warn.textContent = "";
+        warn.hidden = true;
+      }
+    } else {
+      hint.textContent = "Branch and division stay locked after sign-up — ask your admin only if you selected the wrong one. Changing semester switches your Timetable and Class Rep Board.";
+      warn.textContent = "";
+      warn.hidden = true;
+    }
   }
 
   function updateReminderUi() {
@@ -2384,30 +2077,6 @@
       });
     });
 
-    // Notifications popover
-    const notifBtn = document.getElementById("notif-btn");
-    const notifPop = document.getElementById("notif-popover");
-    if (notifBtn && notifPop) {
-      notifBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const willOpen = notifPop.hidden;
-        notifPop.hidden = !willOpen;
-        notifBtn.setAttribute("aria-expanded", String(willOpen));
-        if (willOpen) updateNotificationBell();
-      });
-      document.getElementById("notif-mark-read")?.addEventListener("click", () => {
-        markCrBoardSeen();
-        renderDashboard();
-        toast("Class Rep alerts marked read");
-      });
-      document.addEventListener("click", (e) => {
-        if (!notifPop.hidden && !notifPop.contains(e.target) && !notifBtn.contains(e.target)) {
-          notifPop.hidden = true;
-          notifBtn.setAttribute("aria-expanded", "false");
-        }
-      });
-    }
-
     // Enable browser reminders (only on explicit user click)
     const remBtn = document.getElementById("enable-reminders-btn");
     if (remBtn) {
@@ -2461,20 +2130,28 @@
       const errEl = document.getElementById("auth-error");
       errEl.hidden = true;
       try {
+        const selectedBranch = document.getElementById("reg-dept").value.trim();
+        const selectedDiv = document.getElementById("reg-div").value.trim();
+        if (!selectedBranch || !selectedDiv) {
+          errEl.textContent = "Please select your branch and division.";
+          errEl.hidden = false;
+          return;
+        }
         const res = await apiFetch("/api/auth/register", {
           method: "POST",
           json: {
             name: document.getElementById("reg-name").value.trim(),
             rollNo: document.getElementById("reg-roll").value.trim(),
             email: document.getElementById("reg-email").value.trim(),
-            department: document.getElementById("reg-dept").value.trim() || "General",
+            department: selectedBranch,
+            division: selectedDiv,
             semester: document.getElementById("reg-sem").value.trim() || "Semester 1",
             defaultTargetPct: Number(document.getElementById("reg-target").value || 75),
             password: document.getElementById("reg-password").value
           }
         });
         showApp(res);
-        toast("Account created");
+        toast(`Joined ${getCohortLabel()}`);
       } catch (err) {
         errEl.textContent = err.message;
         errEl.hidden = false;
@@ -2493,6 +2170,9 @@
       showAuth();
     });
 
+    // Profile semester notice for CRs
+    document.getElementById("prof-sem").addEventListener("change", updateProfileSemesterNotice);
+
     // Profile Save
     document.getElementById("profile-form").addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -2504,15 +2184,33 @@
           json: {
             name: document.getElementById("prof-name").value.trim(),
             email: document.getElementById("prof-email").value.trim(),
-            department: document.getElementById("prof-dept").value.trim(),
             semester: document.getElementById("prof-sem").value.trim(),
             defaultTargetPct: Number(document.getElementById("prof-target").value || 75)
           }
         });
+        const prevSemData = state.user.semesterData;
         state.user = res.user;
+        if (prevSemData) state.user.semesterData = prevSemData;
+        if (state.user.semesterData) {
+          state.user.semesterData.semesterName = res.user.semester || state.user.semesterData.semesterName;
+        }
+        if (res.crBoard) state.crBoard = res.crBoard;
+        if (res.classTimetable) state.classTimetable = res.classTimetable;
+        if (res.cohortChanged) {
+          state.crTagFilter = "All";
+          state.crSearch = "";
+          loadCrLastSeen();
+        }
         closeModal("profile-modal");
         renderDashboard();
-        toast("Profile updated");
+        if (res.divisionPromoted) {
+          const count = Number(res.movedCount || 1);
+          toast(`Moved your entire division (${count} account${count === 1 ? "" : "s"}) to ${getCohortLabel()}`);
+        } else if (res.cohortChanged) {
+          toast(`Switched to ${getCohortLabel()}`);
+        } else {
+          toast("Profile updated");
+        }
       } catch (err) {
         msg.textContent = err.message;
         msg.hidden = false;
@@ -2753,177 +2451,13 @@
     });
 
     // Self-service password change
-    document.getElementById("pw-change-form")?.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const msg = document.getElementById("pw-change-msg");
-      const btn = document.getElementById("pw-change-btn");
-      msg.hidden = true;
-      msg.classList.remove("ok-banner");
-      const currentPassword = document.getElementById("pw-current").value;
-      const newPassword = document.getElementById("pw-new").value;
-      const confirmPassword = document.getElementById("pw-confirm").value;
-      if (newPassword !== confirmPassword) {
-        msg.textContent = "New passwords do not match.";
-        msg.hidden = false;
-        return;
-      }
-      btn.disabled = true;
-      try {
-        await apiFetch("/api/me/password", {
-          method: "POST",
-          json: { currentPassword, newPassword, confirmPassword }
-        });
-        e.target.reset();
-        msg.textContent = "Password updated. Other devices have been signed out.";
-        msg.classList.add("ok-banner");
-        msg.hidden = false;
-        toast("Password updated");
-      } catch (err) {
-        msg.textContent = err.message;
-        msg.hidden = false;
-      } finally {
-        btn.disabled = false;
-      }
-    });
-
-    // Semester Archive controls
-    const toggleArchBtn = document.getElementById("toggle-archive-form-btn");
-    const archForm = document.getElementById("archive-new-form");
-    toggleArchBtn?.addEventListener("click", () => {
-      if (!archForm) return;
-      archForm.hidden = !archForm.hidden;
-      if (!archForm.hidden) {
-        document.getElementById("archive-next-sem").value = "";
-        document.getElementById("archive-clear-subjects").checked = false;
-      }
-    });
-    document.getElementById("cancel-archive-btn")?.addEventListener("click", () => {
-      if (archForm) archForm.hidden = true;
-    });
-    archForm?.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const nextSemName = document.getElementById("archive-next-sem").value.trim().slice(0, 60);
-      const clearSubs = document.getElementById("archive-clear-subjects").checked;
-      if (!nextSemName || !state.user) return;
-      ensureCollections();
-      const overall = calcOverallStats();
-      const currentName = state.user.semesterData.semesterName || state.user.semester || "Semester";
-      const snapSubjects = (state.user.semesterData.subjects || []).map((sub) => {
-        const st = calcSubjectStats(sub);
-        return {
-          name: sub.name,
-          code: sub.code || "SUB",
-          targetPct: st.target,
-          attended: st.attended,
-          total: st.total,
-          pct: st.total > 0 ? Math.round(st.pct * 10) / 10 : 0
-        };
-      });
-      state.user.semesterData.archives.unshift({
-        id: uid("arch"),
-        semesterName: currentName,
-        archivedAt: new Date().toISOString(),
-        attended: overall.attended,
-        total: overall.total,
-        pct: overall.total > 0 ? Math.round(overall.pct * 10) / 10 : 0,
-        subjects: snapSubjects
-      });
-      if (state.user.semesterData.archives.length > 20) {
-        state.user.semesterData.archives.length = 20;
-      }
-      state.user.semesterData.semesterName = nextSemName;
-      state.user.semester = nextSemName;
-      if (clearSubs) {
-        state.user.semesterData.subjects = [];
-      } else {
-        for (const sub of state.user.semesterData.subjects || []) {
-          for (const ses of sub.sessions || []) {
-            ses.attended = 0;
-            ses.total = 0;
-          }
-        }
-      }
-      state.user.semesterData.attendanceLog = [];
-      state.user.semesterData.personalNotes = (state.user.semesterData.personalNotes || []).filter((n) => !n.done);
-      state.whatIfDelta = {};
-      archForm.hidden = true;
-      document.getElementById("prof-sem").value = nextSemName;
-      renderArchiveList();
-      renderDashboard();
-      scheduleSave();
-      toast(`Archived "${currentName}" and started "${nextSemName}"`);
-    });
-
-    // CR Timetable Slot Edit / Add / Delete
-    document.getElementById("tt-slot-form")?.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const errEl = document.getElementById("tt-slot-error");
-      const btn = document.getElementById("tt-slot-submit-btn");
-      errEl.hidden = true;
-      const editId = document.getElementById("tt-slot-id").value.trim();
-      const newSlot = {
-        id: editId || uid("slot"),
-        day: Number(document.getElementById("tt-slot-day").value || 0),
-        startTime: document.getElementById("tt-slot-start").value || "09:00",
-        endTime: document.getElementById("tt-slot-end").value || "10:00",
-        subjectName: document.getElementById("tt-slot-subject").value.trim(),
-        sessionType: document.getElementById("tt-slot-type").value.trim() || "Lecture",
-        room: document.getElementById("tt-slot-room").value.trim()
-      };
-      if (!newSlot.subjectName) {
-        errEl.textContent = "Enter a subject name.";
-        errEl.hidden = false;
-        return;
-      }
-      const currentSlots = Array.isArray(state.classTimetable?.slots) ? [...state.classTimetable.slots] : [];
-      const nextSlots = editId
-        ? currentSlots.map((s) => (s.id === editId ? newSlot : s))
-        : [...currentSlots, newSlot];
-      btn.disabled = true;
-      try {
-        const res = await apiFetch("/api/cr/timetable/slots", {
-          method: "PUT",
-          json: { slots: nextSlots, weekLabel: state.classTimetable?.weekLabel || "" }
-        });
-        state.classTimetable = res.classTimetable;
-        state.selectedDay = newSlot.day;
-        closeModal("tt-slot-modal");
-        renderDashboard();
-        toast(editId ? "Class updated" : "Class added");
-      } catch (err) {
-        errEl.textContent = err.message;
-        errEl.hidden = false;
-      } finally {
-        btn.disabled = false;
-      }
-    });
-
-    document.getElementById("tt-slot-delete-btn")?.addEventListener("click", async () => {
-      const editId = document.getElementById("tt-slot-id").value.trim();
-      if (!editId) return;
-      const errEl = document.getElementById("tt-slot-error");
-      errEl.hidden = true;
-      const nextSlots = (state.classTimetable?.slots || []).filter((s) => s.id !== editId);
-      try {
-        const res = await apiFetch("/api/cr/timetable/slots", {
-          method: "PUT",
-          json: { slots: nextSlots, weekLabel: state.classTimetable?.weekLabel || "" }
-        });
-        state.classTimetable = res.classTimetable;
-        closeModal("tt-slot-modal");
-        renderDashboard();
-        toast("Class removed from timetable");
-      } catch (err) {
-        errEl.textContent = err.message;
-        errEl.hidden = false;
-      }
-    });
   }
 
   /* ==================== Bootstrap ==================== */
   async function init() {
     bindEvents();
     setupPwa();
+    await loadBranchesCatalog();
     try {
       const me = await apiFetch("/api/auth/me");
       if (me.authenticated) {

@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "bunkometer-shell-v6";
+const CACHE_NAME = "bunkometer-shell-v14";
 const SHELL_ASSETS = [
   "/",
   "/index.html",

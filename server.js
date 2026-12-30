@@ -53,6 +53,7 @@ db.exec(`
     name TEXT NOT NULL,
     department TEXT NOT NULL,
     semester TEXT NOT NULL,
+    cohort_key TEXT NOT NULL DEFAULT '',
     role TEXT NOT NULL CHECK(role IN ('admin', 'cr', 'student')),
     avatar_color TEXT NOT NULL,
     default_target_pct INTEGER NOT NULL DEFAULT 75,
@@ -62,10 +63,6 @@ db.exec(`
     ui_json TEXT NOT NULL,
     created_at TEXT NOT NULL
   );
-
-  -- Enforce strictly ONE Class Representative across the entire system
-  CREATE UNIQUE INDEX IF NOT EXISTS idx_single_cr
-    ON users(role) WHERE role = 'cr';
 
   CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,
@@ -80,13 +77,27 @@ db.exec(`
     value TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS branches (
+    code TEXT PRIMARY KEY COLLATE NOCASE,
+    name TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS cr_board_meta (
     id INTEGER PRIMARY KEY CHECK(id = 1),
     title TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS cohort_boards (
+    cohort_key TEXT PRIMARY KEY,
+    department TEXT NOT NULL,
+    semester TEXT NOT NULL,
+    title TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS cr_notes (
     id TEXT PRIMARY KEY,
+    cohort_key TEXT NOT NULL DEFAULT '',
     title TEXT NOT NULL,
     subject_tag TEXT NOT NULL,
     body TEXT NOT NULL,
@@ -102,6 +113,15 @@ db.exec(`
     updated_at TEXT NOT NULL DEFAULT ''
   );
 
+  CREATE TABLE IF NOT EXISTS cr_pdf_uploads (
+    pdf_id TEXT PRIMARY KEY,
+    cohort_key TEXT NOT NULL,
+    owner_id TEXT NOT NULL,
+    pdf_name TEXT NOT NULL,
+    pdf_size INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS class_timetable (
     id INTEGER PRIMARY KEY CHECK(id = 1),
     week_label TEXT NOT NULL DEFAULT '',
@@ -112,14 +132,115 @@ db.exec(`
     updated_by_name TEXT,
     updated_at TEXT
   );
+
+  CREATE TABLE IF NOT EXISTS cohort_timetables (
+    cohort_key TEXT PRIMARY KEY,
+    week_label TEXT NOT NULL DEFAULT '',
+    slots_json TEXT NOT NULL DEFAULT '[]',
+    image_file TEXT,
+    image_mime TEXT,
+    updated_by_id TEXT,
+    updated_by_name TEXT,
+    updated_at TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS divisions (
+    name TEXT PRIMARY KEY COLLATE NOCASE,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS cohort_correction_logs (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    old_label TEXT NOT NULL,
+    new_label TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    corrected_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS password_reset_requests (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    identifier TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'resolved', 'dismissed')),
+    created_at TEXT NOT NULL,
+    resolved_at TEXT NOT NULL DEFAULT ''
+  );
 `);
 
-// Email migration for databases created before email accounts were added.
+const DEFAULT_BRANCHES = [
+  { code: "ExTC", name: "Electronics & Telecommunication" },
+  { code: "CSE", name: "Computer Science & Engineering" },
+  { code: "IT", name: "Information Technology" },
+  { code: "ECE", name: "Electronics & Communication" },
+  { code: "EE", name: "Electrical Engineering" },
+  { code: "ME", name: "Mechanical Engineering" },
+  { code: "CE", name: "Civil Engineering" },
+  { code: "AIDS", name: "AI & Data Science" }
+];
+
+const DEFAULT_SEMESTERS = [
+  "Semester 1",
+  "Semester 2",
+  "Semester 3",
+  "Semester 4",
+  "Semester 5",
+  "Semester 6",
+  "Semester 7",
+  "Semester 8"
+];
+
+const DEFAULT_DIVISIONS = ["Div A", "Div B", "Div C", "Div D"];
+
+function normalizeBranch(raw) {
+  return String(raw || "").trim().replace(/\s+/g, " ").slice(0, 60) || "General";
+}
+
+function normalizeDivision(raw) {
+  const cleaned = String(raw || "").trim().replace(/\s+/g, " ").slice(0, 32);
+  if (!cleaned) return "";
+  if (/^[A-Za-z0-9]$/.test(cleaned)) return `Div ${cleaned.toUpperCase()}`;
+  const m = cleaned.match(/^div(?:ision)?\.?\s*([A-Za-z0-9]+)$/i);
+  if (m) return `Div ${m[1].toUpperCase()}`;
+  return cleaned;
+}
+
+function normalizeSemesterLabel(raw) {
+  const cleaned = String(raw || "").trim().replace(/\s+/g, " ").slice(0, 60);
+  if (!cleaned) return "Semester 1";
+  if (/^\d{1,2}$/.test(cleaned)) return `Semester ${Number(cleaned)}`;
+  const semMatch = cleaned.match(/^sem\.?\s*(\d{1,2})$/i);
+  if (semMatch) return `Semester ${Number(semMatch[1])}`;
+  return cleaned;
+}
+
+function makeCohortKey(department, semester, division = "Div A") {
+  const deptSlug = normalizeBranch(department).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "general";
+  const semSlug = normalizeSemesterLabel(semester).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "semester-1";
+  const divSlug = (normalizeDivision(division) || "Div A").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "div-a";
+  return `${deptSlug}::${semSlug}::${divSlug}`;
+}
+
+function formatCohortLabel(department, semester, division = "") {
+  const div = normalizeDivision(division);
+  return div
+    ? `${normalizeBranch(department)} · ${normalizeSemesterLabel(semester)} · ${div}`
+    : `${normalizeBranch(department)} · ${normalizeSemesterLabel(semester)}`;
+}
+
+// Column migrations for users
 const userColumns = db.prepare(`PRAGMA table_info(users)`).all();
 if (!userColumns.some((column) => column.name === "email")) {
   db.exec(`ALTER TABLE users ADD COLUMN email TEXT`);
 }
-for (const row of db.prepare(`SELECT id, roll_no, email FROM users`).all()) {
+if (!userColumns.some((column) => column.name === "cohort_key")) {
+  db.exec(`ALTER TABLE users ADD COLUMN cohort_key TEXT NOT NULL DEFAULT ''`);
+}
+if (!userColumns.some((column) => column.name === "division")) {
+  db.exec(`ALTER TABLE users ADD COLUMN division TEXT NOT NULL DEFAULT 'Div A'`);
+}
+for (const row of db.prepare(`SELECT id, roll_no, email, department, semester, division, role, cohort_key FROM users`).all()) {
   if (!row.email) {
     const safeRoll = String(row.roll_no || "student")
       .toLowerCase()
@@ -127,17 +248,160 @@ for (const row of db.prepare(`SELECT id, roll_no, email FROM users`).all()) {
     db.prepare(`UPDATE users SET email = ? WHERE id = ?`)
       .run(`${safeRoll}@student.local`, row.id);
   }
+  const normDept = row.role === "admin" ? row.department : normalizeBranch(row.department);
+  const normSem = row.role === "admin" ? row.semester : normalizeSemesterLabel(row.semester);
+  const normDiv = row.role === "admin" ? (row.division || "") : (normalizeDivision(row.division) || "Div A");
+  const desiredKey = row.role === "admin" ? "admin::console" : makeCohortKey(normDept, normSem, normDiv);
+  if (row.cohort_key !== desiredKey || row.department !== normDept || row.semester !== normSem || row.division !== normDiv) {
+    db.prepare(`UPDATE users SET cohort_key = ?, department = ?, semester = ?, division = ? WHERE id = ?`)
+      .run(desiredKey, normDept, normSem, normDiv, row.id);
+  }
 }
 db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email COLLATE NOCASE)`);
 db.exec(`DROP INDEX IF EXISTS idx_one_account_per_ip`);
+// Strictly ONE CR per Branch + Semester + Division cohort
+db.exec(`DROP INDEX IF EXISTS idx_single_cr`);
+db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_one_cr_per_cohort ON users(cohort_key) WHERE role = 'cr'`);
+db.exec(`CREATE INDEX IF NOT EXISTS idx_users_cohort ON users(cohort_key)`);
 
-// Migrations for CR note due dates & edit timestamps
+// Column migration for cohort_boards
+const boardColumns = db.prepare(`PRAGMA table_info(cohort_boards)`).all();
+if (!boardColumns.some((column) => column.name === "division")) {
+  db.exec(`ALTER TABLE cohort_boards ADD COLUMN division TEXT NOT NULL DEFAULT 'Div A'`);
+}
+
+// Migrations for CR note due dates, edit timestamps, and cohort scoping
 const crNoteColumns = db.prepare(`PRAGMA table_info(cr_notes)`).all();
 if (!crNoteColumns.some((column) => column.name === "due_date")) {
   db.exec(`ALTER TABLE cr_notes ADD COLUMN due_date TEXT NOT NULL DEFAULT ''`);
 }
 if (!crNoteColumns.some((column) => column.name === "updated_at")) {
   db.exec(`ALTER TABLE cr_notes ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''`);
+}
+if (!crNoteColumns.some((column) => column.name === "cohort_key")) {
+  db.exec(`ALTER TABLE cr_notes ADD COLUMN cohort_key TEXT NOT NULL DEFAULT ''`);
+}
+db.exec(`CREATE INDEX IF NOT EXISTS idx_cr_notes_cohort ON cr_notes(cohort_key, pinned DESC, created_at DESC)`);
+
+// Seed branch catalog once (preserves admin edits afterwards)
+const branchesSeeded = db.prepare(`SELECT value FROM server_config WHERE key = 'branches_seeded_v1'`).get();
+if (!branchesSeeded) {
+  const nowIso = new Date().toISOString();
+  const insertBranch = db.prepare(`INSERT OR IGNORE INTO branches (code, name, created_at) VALUES (?, ?, ?)`);
+  for (const b of DEFAULT_BRANCHES) {
+    insertBranch.run(b.code, b.name, nowIso);
+  }
+  for (const u of db.prepare(`SELECT DISTINCT department FROM users WHERE role != 'admin'`).all()) {
+    const code = normalizeBranch(u.department);
+    if (code) insertBranch.run(code, code, nowIso);
+  }
+  db.prepare(`INSERT OR REPLACE INTO server_config (key, value) VALUES ('branches_seeded_v1', '1')`).run();
+}
+
+// Seed divisions catalog once (preserves admin edits afterwards)
+const divisionsSeeded = db.prepare(`SELECT value FROM server_config WHERE key = 'divisions_seeded_v1'`).get();
+if (!divisionsSeeded) {
+  const nowIso = new Date().toISOString();
+  const insertDiv = db.prepare(`INSERT OR IGNORE INTO divisions (name, created_at) VALUES (?, ?)`);
+  for (const d of DEFAULT_DIVISIONS) {
+    insertDiv.run(d, nowIso);
+  }
+  db.prepare(`INSERT OR REPLACE INTO server_config (key, value) VALUES ('divisions_seeded_v1', '1')`).run();
+}
+
+// One-time migration: attach legacy single-class board, notes, and timetable to the existing CR's cohort
+const cohortMigrated = db.prepare(`SELECT value FROM server_config WHERE key = 'cohort_scoping_v1'`).get();
+if (!cohortMigrated) {
+  const anchorUser =
+    db.prepare(`SELECT department, semester, division, cohort_key FROM users WHERE role = 'cr' LIMIT 1`).get() ||
+    db.prepare(`SELECT department, semester, division, cohort_key FROM users WHERE role != 'admin' ORDER BY created_at ASC LIMIT 1`).get();
+  const anchorDept = anchorUser ? normalizeBranch(anchorUser.department) : "ExTC";
+  const anchorSem = anchorUser ? normalizeSemesterLabel(anchorUser.semester) : "Semester 1";
+  const anchorDiv = anchorUser ? (normalizeDivision(anchorUser.division) || "Div A") : "Div A";
+  const anchorKey = anchorUser?.cohort_key || makeCohortKey(anchorDept, anchorSem, anchorDiv);
+
+  const legacyMeta = db.prepare(`SELECT title FROM cr_board_meta WHERE id = 1`).get();
+  db.prepare(`
+    INSERT OR IGNORE INTO cohort_boards (cohort_key, department, semester, division, title)
+    VALUES (?, ?, ?, ?, ?)
+  `).run(anchorKey, anchorDept, anchorSem, anchorDiv, legacyMeta?.title || "Class Rep Board — Notes & PDFs");
+
+  db.prepare(`UPDATE cr_notes SET cohort_key = ? WHERE cohort_key = ''`).run(anchorKey);
+  for (const n of db.prepare(`SELECT pdf_id, pdf_name, pdf_size, author_id, cohort_key, created_at FROM cr_notes WHERE pdf_id IS NOT NULL AND pdf_id != ''`).all()) {
+    db.prepare(`
+      INSERT OR IGNORE INTO cr_pdf_uploads (pdf_id, cohort_key, owner_id, pdf_name, pdf_size, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(n.pdf_id, n.cohort_key, n.author_id, n.pdf_name || "notes.pdf", n.pdf_size || 0, n.created_at);
+  }
+
+  const legacyTt = db.prepare(`SELECT * FROM class_timetable WHERE id = 1`).get();
+  if (legacyTt) {
+    db.prepare(`
+      INSERT OR IGNORE INTO cohort_timetables (cohort_key, week_label, slots_json, image_file, image_mime, updated_by_id, updated_by_name, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      anchorKey,
+      legacyTt.week_label || "",
+      legacyTt.slots_json || "[]",
+      legacyTt.image_file || null,
+      legacyTt.image_mime || null,
+      legacyTt.updated_by_id || null,
+      legacyTt.updated_by_name || null,
+      legacyTt.updated_at || null
+    );
+  }
+
+  db.prepare(`INSERT OR REPLACE INTO server_config (key, value) VALUES ('cohort_scoping_v1', '1')`).run();
+}
+
+// One-time migration: upgrade 2-part cohort keys (branch::sem) to 3-part (branch::sem::div-a)
+const divMigrated = db.prepare(`SELECT value FROM server_config WHERE key = 'cohort_division_v1'`).get();
+if (!divMigrated) {
+  const boards = db.prepare(`SELECT cohort_key, department, semester, division, title FROM cohort_boards`).all();
+  for (const b of boards) {
+    if (String(b.cohort_key).split("::").length === 2) {
+      const nextKey = makeCohortKey(b.department, b.semester, b.division || "Div A");
+      db.prepare(`INSERT OR IGNORE INTO cohort_boards (cohort_key, department, semester, division, title) VALUES (?, ?, ?, ?, ?)`)
+        .run(nextKey, b.department, b.semester, b.division || "Div A", b.title);
+      db.prepare(`DELETE FROM cohort_boards WHERE cohort_key = ?`).run(b.cohort_key);
+      db.prepare(`UPDATE cr_notes SET cohort_key = ? WHERE cohort_key = ?`).run(nextKey, b.cohort_key);
+      db.prepare(`UPDATE cr_pdf_uploads SET cohort_key = ? WHERE cohort_key = ?`).run(nextKey, b.cohort_key);
+    }
+  }
+  const tts = db.prepare(`SELECT * FROM cohort_timetables`).all();
+  for (const t of tts) {
+    const parts = String(t.cohort_key).split("::");
+    if (parts.length === 2) {
+      const nextKey = `${t.cohort_key}::div-a`;
+      db.prepare(`
+        INSERT OR IGNORE INTO cohort_timetables (cohort_key, week_label, slots_json, image_file, image_mime, updated_by_id, updated_by_name, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(nextKey, t.week_label, t.slots_json, t.image_file, t.image_mime, t.updated_by_id, t.updated_by_name, t.updated_at);
+      db.prepare(`DELETE FROM cohort_timetables WHERE cohort_key = ?`).run(t.cohort_key);
+    }
+  }
+  db.prepare(`INSERT OR REPLACE INTO server_config (key, value) VALUES ('cohort_division_v1', '1')`).run();
+}
+
+function getBranchesList() {
+  return db.prepare(`SELECT code, name FROM branches ORDER BY code COLLATE NOCASE ASC`).all();
+}
+
+function getDivisionsList() {
+  return db.prepare(`SELECT name FROM divisions ORDER BY name COLLATE NOCASE ASC`).all().map((r) => r.name);
+}
+
+function resolveBranchCode(rawBranch) {
+  const cleaned = normalizeBranch(rawBranch);
+  const existing = db.prepare(`SELECT code FROM branches WHERE code = ? COLLATE NOCASE OR name = ? COLLATE NOCASE LIMIT 1`).get(cleaned, cleaned);
+  return existing ? existing.code : "";
+}
+
+function resolveDivisionName(rawDiv) {
+  const cleaned = normalizeDivision(rawDiv);
+  if (!cleaned) return "";
+  const existing = db.prepare(`SELECT name FROM divisions WHERE name = ? COLLATE NOCASE LIMIT 1`).get(cleaned);
+  return existing ? existing.name : "";
 }
 
 
@@ -573,16 +837,41 @@ const MIME_TYPES = {
   ".ico": "image/x-icon"
 };
 
+function isHttpsRequest(req) {
+  if (FORCE_SECURE_COOKIES) return true;
+  const xfProto = String(req.headers["x-forwarded-proto"] || "")
+    .split(",")[0]
+    .trim()
+    .toLowerCase();
+  if (xfProto === "https") return true;
+  return Boolean(req.socket && req.socket.encrypted);
+}
+
+function isSameOriginIfPresent(req) {
+  const origin = req.headers.origin;
+  if (!origin || typeof origin !== "string") return true;
+  let originHost = "";
+  try {
+    originHost = new URL(origin).host.toLowerCase();
+  } catch {
+    return false;
+  }
+  const allowedHosts = [
+    String(req.headers["x-forwarded-host"] || "").split(",")[0].trim().toLowerCase(),
+    String(req.headers.host || "").trim().toLowerCase()
+  ].filter(Boolean);
+  return allowedHosts.includes(originHost);
+}
+
 function setSecurityHeaders(res, req) {
   res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("X-Frame-Options", "SAMEORIGIN");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   res.setHeader("Permissions-Policy", "geolocation=(), microphone=(), camera=()");
   res.setHeader(
     "Content-Security-Policy",
     "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self'; manifest-src 'self'; frame-src 'self' blob:; object-src 'self' blob:;"
   );
-  if (FORCE_SECURE_COOKIES || req.headers["x-forwarded-proto"] === "https") {
+  if (isHttpsRequest(req)) {
     res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   }
 }
@@ -609,29 +898,40 @@ function parseCookies(req) {
   return out;
 }
 
+function getBearerToken(req) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || typeof authHeader !== "string") return "";
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  return match ? match[1].trim() : "";
+}
+
 function setSessionCookie(res, req, token, maxAgeSec, cookieName = "cp_session", cookiePath = "/") {
-  const isHttps = FORCE_SECURE_COOKIES || req.headers["x-forwarded-proto"] === "https";
+  const isHttps = isHttpsRequest(req);
   const parts = [
     `${cookieName}=${encodeURIComponent(token)}`,
     `Path=${cookiePath}`,
     "HttpOnly",
-    "SameSite=Lax",
+    isHttps ? "SameSite=None" : "SameSite=Lax",
     `Max-Age=${maxAgeSec}`
   ];
-  if (isHttps) parts.push("Secure");
+  if (isHttps) {
+    parts.push("Secure", "Partitioned");
+  }
   res.setHeader("Set-Cookie", parts.join("; "));
 }
 
 function clearSessionCookie(res, req, cookieName = "cp_session", cookiePath = "/") {
-  const isHttps = FORCE_SECURE_COOKIES || req.headers["x-forwarded-proto"] === "https";
+  const isHttps = isHttpsRequest(req);
   const parts = [
     `${cookieName}=`,
     `Path=${cookiePath}`,
     "HttpOnly",
-    "SameSite=Lax",
+    isHttps ? "SameSite=None" : "SameSite=Lax",
     "Max-Age=0"
   ];
-  if (isHttps) parts.push("Secure");
+  if (isHttps) {
+    parts.push("Secure", "Partitioned");
+  }
   res.setHeader("Set-Cookie", parts.join("; "));
 }
 
@@ -676,13 +976,13 @@ function createUserSession(userId, staySignedIn = false) {
   return { rawToken, csrfToken, maxAgeSec: Math.floor(ttlMs / 1000) };
 }
 
-function getAuthContext(req, cookieName = "cp_session") {
+function getAuthContext(req, cookieName = "cp_session", allowBearer = false) {
   const cookies = parseCookies(req);
-  const rawToken = cookies[cookieName];
+  const rawToken = cookies[cookieName] || (allowBearer ? getBearerToken(req) : "");
   if (!rawToken) return null;
   const session = db.prepare(`
     SELECT s.token_hash, s.csrf_token, s.expires_at,
-           u.id, u.roll_no, u.email, u.name, u.department, u.semester, u.role,
+           u.id, u.roll_no, u.email, u.name, u.department, u.semester, u.division, u.cohort_key, u.role,
            u.avatar_color, u.default_target_pct, u.semester_data_json, u.ui_json
     FROM sessions s
     JOIN users u ON u.id = s.user_id
@@ -706,6 +1006,7 @@ function requireCsrf(req, auth) {
 }
 
 function serializeUser(row) {
+  const div = row.role === "admin" ? "" : (row.division || "Div A");
   return {
     id: row.id,
     rollNo: row.roll_no,
@@ -713,6 +1014,9 @@ function serializeUser(row) {
     name: row.name,
     department: row.department,
     semester: row.semester,
+    division: div,
+    cohortKey: row.cohort_key || makeCohortKey(row.department, row.semester, div),
+    cohortLabel: formatCohortLabel(row.department, row.semester, div),
     role: row.role,
     avatarColor: row.avatar_color,
     defaultTargetPct: row.default_target_pct,
@@ -721,17 +1025,25 @@ function serializeUser(row) {
   };
 }
 
-function getCrBoardPayload() {
-  const meta = db.prepare(`SELECT title FROM cr_board_meta WHERE id = 1`).get();
+function getCrBoardPayload(cohortKey, department = "", semester = "", division = "") {
+  const key = String(cohortKey || "").trim();
+  const meta = db.prepare(`SELECT title, department, semester, division FROM cohort_boards WHERE cohort_key = ?`).get(key);
   const rows = db.prepare(`
     SELECT id, title, subject_tag, body, pinned, author_id, author_name, pdf_id, pdf_name, pdf_size, link_url, due_date, created_at, updated_at
     FROM cr_notes
+    WHERE cohort_key = ?
     ORDER BY pinned DESC, created_at DESC
-  `).all();
-  const currentCr = db.prepare(`SELECT id, name, roll_no FROM users WHERE role = 'cr' LIMIT 1`).get();
+  `).all(key);
+  const currentCr = db.prepare(`SELECT id, name, roll_no FROM users WHERE role = 'cr' AND cohort_key = ? LIMIT 1`).get(key);
+  const deptLabel = meta?.department || department;
+  const semLabel = meta?.semester || semester;
+  const divLabel = meta?.division || division;
+  const cohortLabel = deptLabel && semLabel ? formatCohortLabel(deptLabel, semLabel, divLabel) : "";
 
   return {
-    title: meta?.title || "Class Rep Board — Notes & PDFs",
+    cohortKey: key,
+    cohortLabel,
+    title: meta?.title || (cohortLabel ? `${cohortLabel} — Class Rep Board` : "Class Rep Board — Notes & PDFs"),
     currentCr: currentCr ? { id: currentCr.id, name: currentCr.name, rollNo: currentCr.roll_no } : null,
     notes: rows.map((r) => ({
       id: r.id,
@@ -752,10 +1064,12 @@ function getCrBoardPayload() {
   };
 }
 
-function getClassTimetablePayload() {
-  const row = db.prepare(`SELECT * FROM class_timetable WHERE id = 1`).get();
+function getClassTimetablePayload(cohortKey) {
+  const key = String(cohortKey || "").trim();
+  const row = db.prepare(`SELECT * FROM cohort_timetables WHERE cohort_key = ?`).get(key);
   if (!row) {
     return {
+      cohortKey: key,
       weekLabel: "",
       slots: [],
       hasPhoto: false,
@@ -771,8 +1085,14 @@ function getClassTimetablePayload() {
   } catch {
     slots = [];
   }
-  const hasPhoto = Boolean(row.image_file && fs.existsSync(path.join(TIMETABLE_DIR, path.basename(row.image_file))));
+  const safePath = row.image_file ? path.resolve(TIMETABLE_DIR, path.basename(row.image_file)) : "";
+  const hasPhoto = Boolean(
+    safePath &&
+    safePath.startsWith(TIMETABLE_DIR + path.sep) &&
+    fs.existsSync(safePath)
+  );
   return {
+    cohortKey: key,
     weekLabel: row.week_label || "",
     slots,
     hasPhoto,
@@ -924,18 +1244,28 @@ async function handleApi(req, res, urlPath) {
     return sendJson(res, req, 200, { ok: true });
   }
 
+  // Public branch, division & semester catalog for sign-up and profile dropdowns
+  if (method === "GET" && urlPath === "/api/branches") {
+    return sendJson(res, req, 200, {
+      branches: getBranchesList(),
+      divisions: getDivisionsList(),
+      semesters: DEFAULT_SEMESTERS
+    });
+  }
+
   // Auth: current session (students/CR only; admin never uses student screen)
   if (method === "GET" && urlPath === "/api/auth/me") {
     const auth = getAuthContext(req, "cp_session");
     if (!auth || auth.role === "admin") {
       return sendJson(res, req, 200, { authenticated: false });
     }
+    const cohortKey = auth.cohort_key || makeCohortKey(auth.department, auth.semester, auth.division);
     return sendJson(res, req, 200, {
       authenticated: true,
       csrfToken: auth.csrf_token,
       user: serializeUser(auth),
-      crBoard: getCrBoardPayload(),
-      classTimetable: getClassTimetablePayload()
+      crBoard: getCrBoardPayload(cohortKey, auth.department, auth.semester, auth.division),
+      classTimetable: getClassTimetablePayload(cohortKey)
     });
   }
 
@@ -949,8 +1279,9 @@ async function handleApi(req, res, urlPath) {
     const name = String(body.name || "").trim().slice(0, 60);
     const rollNo = String(body.rollNo || "").trim().slice(0, 32);
     const email = String(body.email || "").trim().toLowerCase().slice(0, 254);
-    const department = String(body.department || "General").trim().slice(0, 60) || "General";
-    const semester = String(body.semester || "Semester 1").trim().slice(0, 60) || "Semester 1";
+    const department = resolveBranchCode(String(body.department || "").trim());
+    const division = resolveDivisionName(String(body.division || "").trim());
+    const semester = normalizeSemesterLabel(body.semester || "Semester 1");
     const password = String(body.password || "");
     const avatarColor = /^#[0-9a-fA-F]{6}$/.test(String(body.avatarColor || "")) ? body.avatarColor : "#63b8ed";
     const defaultTargetPct = clamp(Math.round(Number(body.defaultTargetPct ?? 75)), 0, 100);
@@ -958,12 +1289,20 @@ async function handleApi(req, res, urlPath) {
     if (!name || !rollNo || !email) {
       return sendJson(res, req, 400, { error: "Full name, Roll No / Student ID, and email are required." });
     }
+    if (!department) {
+      return sendJson(res, req, 400, { error: "Please select a valid branch from the list." });
+    }
+    if (!division) {
+      return sendJson(res, req, 400, { error: "Please select a valid division from the list." });
+    }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return sendJson(res, req, 400, { error: "Enter a valid email address." });
     }
     if (password.length < 8 || password.length > 128) {
       return sendJson(res, req, 400, { error: "Password must be between 8 and 128 characters." });
     }
+
+    const cohortKey = makeCohortKey(department, semester, division);
 
     const emailExists = db.prepare(`SELECT id FROM users WHERE email = ? COLLATE NOCASE LIMIT 1`).get(email);
     if (emailExists) {
@@ -981,8 +1320,8 @@ async function handleApi(req, res, urlPath) {
 
     try {
       db.prepare(`
-        INSERT INTO users (id, roll_no, email, name, department, semester, role, avatar_color, default_target_pct, password_hash, signup_ip, semester_data_json, ui_json, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, 'student', ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO users (id, roll_no, email, name, department, semester, division, cohort_key, role, avatar_color, default_target_pct, password_hash, signup_ip, semester_data_json, ui_json, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'student', ?, ?, ?, ?, ?, ?, ?)
       `).run(
         userId,
         rollNo,
@@ -990,6 +1329,8 @@ async function handleApi(req, res, urlPath) {
         name,
         department,
         semester,
+        division,
+        cohortKey,
         avatarColor,
         defaultTargetPct,
         hashPassword(password),
@@ -1015,8 +1356,8 @@ async function handleApi(req, res, urlPath) {
       authenticated: true,
       csrfToken: session.csrfToken,
       user: serializeUser(created),
-      crBoard: getCrBoardPayload(),
-      classTimetable: getClassTimetablePayload()
+      crBoard: getCrBoardPayload(cohortKey, department, semester, division),
+      classTimetable: getClassTimetablePayload(cohortKey)
     });
   }
 
@@ -1043,12 +1384,13 @@ async function handleApi(req, res, urlPath) {
     const session = createUserSession(user.id, staySignedIn);
     setSessionCookie(res, req, session.rawToken, session.maxAgeSec);
 
+    const cohortKey = user.cohort_key || makeCohortKey(user.department, user.semester, user.division);
     return sendJson(res, req, 200, {
       authenticated: true,
       csrfToken: session.csrfToken,
       user: serializeUser(user),
-      crBoard: getCrBoardPayload(),
-      classTimetable: getClassTimetablePayload()
+      crBoard: getCrBoardPayload(cohortKey, user.department, user.semester, user.division),
+      classTimetable: getClassTimetablePayload(cohortKey)
     });
   }
 
@@ -1073,12 +1415,36 @@ async function handleApi(req, res, urlPath) {
     return sendJson(res, req, 403, { error: "Invalid or missing CSRF token." });
   }
 
-  // Profile details update (never allows changing role!)
+  // Profile details update (branch & division are STRICTLY locked for students/CRs; only semester can change!)
   if (method === "PATCH" && urlPath === "/api/me/profile") {
     const body = await readJsonBody(req);
     const name = String(body.name || auth.name).trim().slice(0, 60) || auth.name;
-    const department = String(body.department ?? auth.department).trim().slice(0, 60) || "General";
-    const semester = String(body.semester ?? auth.semester).trim().slice(0, 60) || "Semester 1";
+    const department = auth.department;
+    const division = auth.division || "Div A";
+    if (auth.role !== "admin") {
+      if (body.department !== undefined) {
+        const requestedDept = normalizeBranch(body.department);
+        if (requestedDept && requestedDept.toLowerCase() !== String(auth.department).toLowerCase()) {
+          return sendJson(res, req, 403, { error: "Branch is locked after sign-up. Contact your admin if you chose the wrong branch." });
+        }
+      }
+      if (body.division !== undefined) {
+        const requestedDiv = normalizeDivision(body.division);
+        if (requestedDiv && requestedDiv.toLowerCase() !== String(division).toLowerCase()) {
+          return sendJson(res, req, 403, { error: "Division is locked after sign-up. Contact your admin if you chose the wrong division." });
+        }
+      }
+    }
+    const semester = body.semester !== undefined
+      ? normalizeSemesterLabel(body.semester)
+      : auth.semester;
+    const nextCohortKey = auth.role === "admin" ? "admin::console" : makeCohortKey(department, semester, division);
+    const prevCohortKey = auth.cohort_key || makeCohortKey(auth.department, auth.semester, division);
+    const cohortChanged = auth.role !== "admin" && nextCohortKey !== prevCohortKey;
+    const isCrDivisionUpdate = cohortChanged && auth.role === "cr";
+    const crRevoked = false;
+    const nextRole = auth.role;
+
     const defaultTargetPct = clamp(Math.round(Number(body.defaultTargetPct ?? auth.default_target_pct)), 0, 100);
     const avatarColor = /^#[0-9a-fA-F]{6}$/.test(String(body.avatarColor || "")) ? body.avatarColor : auth.avatar_color;
     const email = String(body.email ?? auth.email ?? "").trim().toLowerCase().slice(0, 254);
@@ -1092,63 +1458,96 @@ async function handleApi(req, res, urlPath) {
       }
     }
 
-    db.prepare(`
-      UPDATE users
-      SET name = ?, department = ?, semester = ?, default_target_pct = ?, avatar_color = ?, email = ?
-      WHERE id = ?
-    `).run(name, department, semester, defaultTargetPct, avatarColor, email || null, auth.id);
+    let movedCount = 1;
+    let divisionPromoted = false;
+
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+      if (isCrDivisionUpdate) {
+        const conflictCr = db.prepare(`
+          SELECT id, name FROM users WHERE cohort_key = ? AND role = 'cr' AND id != ? LIMIT 1
+        `).get(nextCohortKey, auth.id);
+        if (conflictCr) {
+          db.exec("ROLLBACK;");
+          return sendJson(res, req, 409, {
+            error: `Cannot move division: ${conflictCr.name} is already assigned as CR for ${formatCohortLabel(department, semester, division)}. Ask your admin to resolve the CR conflict first.`
+          });
+        }
+
+        const classmates = db.prepare(`
+          SELECT id, semester_data_json FROM users WHERE cohort_key = ? AND role != 'admin'
+        `).all(prevCohortKey);
+        const updateMember = db.prepare(`
+          UPDATE users SET semester = ?, cohort_key = ?, semester_data_json = ? WHERE id = ?
+        `);
+        for (const member of classmates) {
+          let semJson = {};
+          try {
+            semJson = JSON.parse(member.semester_data_json || "{}");
+          } catch {
+            semJson = {};
+          }
+          if (semJson && typeof semJson === "object") {
+            semJson.semesterName = semester;
+          }
+          updateMember.run(semester, nextCohortKey, JSON.stringify(semJson), member.id);
+        }
+        movedCount = classmates.length;
+        divisionPromoted = true;
+
+        db.prepare(`
+          INSERT INTO cohort_correction_logs (id, user_id, old_label, new_label, reason, corrected_at)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `).run(
+          uid("corr"),
+          auth.id,
+          formatCohortLabel(auth.department, auth.semester, division),
+          formatCohortLabel(department, semester, division),
+          `Division semester updated by CR ${auth.name} (${movedCount} account${movedCount === 1 ? "" : "s"})`,
+          new Date().toISOString()
+        );
+      }
+
+      db.prepare(`
+        UPDATE users
+        SET name = ?, department = ?, semester = ?, division = ?, cohort_key = ?, role = ?, default_target_pct = ?, avatar_color = ?, email = ?
+        WHERE id = ?
+      `).run(name, department, semester, division, nextCohortKey, nextRole, defaultTargetPct, avatarColor, email || null, auth.id);
+
+      db.exec("COMMIT;");
+    } catch (err) {
+      db.exec("ROLLBACK;");
+      throw err;
+    }
 
     const updated = db.prepare(`SELECT * FROM users WHERE id = ?`).get(auth.id);
-    return sendJson(res, req, 200, { user: serializeUser(updated) });
+    return sendJson(res, req, 200, {
+      user: serializeUser(updated),
+      cohortChanged,
+      crRevoked,
+      divisionPromoted,
+      movedCount,
+      crBoard: getCrBoardPayload(nextCohortKey, department, semester, division),
+      classTimetable: getClassTimetablePayload(nextCohortKey)
+    });
   }
 
-  // Self-service password change (verifies current password, revokes other sessions)
-  if (method === "POST" && urlPath === "/api/me/password") {
-    if (!checkRateLimit(`pw-change:${auth.id}`, 8, 15 * 60 * 1000)) {
-      return sendJson(res, req, 429, { error: "Too many password change attempts. Please wait a few minutes." });
-    }
-    const body = await readJsonBody(req);
-    const currentPassword = String(body.currentPassword || "");
-    const newPassword = String(body.newPassword || "");
-    const confirmPassword = body.confirmPassword !== undefined ? String(body.confirmPassword) : newPassword;
-
-    if (!currentPassword) {
-      return sendJson(res, req, 400, { error: "Enter your current password." });
-    }
-    if (newPassword.length < 8 || newPassword.length > 128) {
-      return sendJson(res, req, 400, { error: "New password must be between 8 and 128 characters." });
-    }
-    if (newPassword !== confirmPassword) {
-      return sendJson(res, req, 400, { error: "New passwords do not match." });
-    }
-    if (newPassword === currentPassword) {
-      return sendJson(res, req, 400, { error: "Choose a password different from your current one." });
-    }
-
-    const row = db.prepare(`SELECT password_hash FROM users WHERE id = ?`).get(auth.id);
-    if (!row || !verifyPassword(currentPassword, row.password_hash)) {
-      return sendJson(res, req, 401, { error: "Current password is incorrect." });
-    }
-
-    db.prepare(`UPDATE users SET password_hash = ? WHERE id = ?`).run(hashPassword(newPassword), auth.id);
-    db.prepare(`DELETE FROM sessions WHERE user_id = ? AND token_hash != ?`).run(auth.id, auth.token_hash);
-    return sendJson(res, req, 200, { ok: true });
-  }
-
-  // Save user's semester data and UI preferences
+  // Save user's semester data and UI preferences (does NOT alter branch/division/semester cohort!)
   if (method === "PUT" && urlPath === "/api/me/state") {
     const body = await readJsonBody(req);
     const nextSem = body.semesterData ? normalizeSemester(body.semesterData) : JSON.parse(auth.semester_data_json);
     const nextUi = body.ui ? normalizeUi(body.ui) : JSON.parse(auth.ui_json);
 
     db.prepare(`
-      UPDATE users SET semester_data_json = ?, ui_json = ?, semester = ? WHERE id = ?
-    `).run(JSON.stringify(nextSem), JSON.stringify(nextUi), nextSem.semesterName, auth.id);
+      UPDATE users SET semester_data_json = ?, ui_json = ? WHERE id = ?
+    `).run(JSON.stringify(nextSem), JSON.stringify(nextUi), auth.id);
 
     return sendJson(res, req, 200, { ok: true, semesterData: nextSem, ui: nextUi });
   }
 
-  // CR Board: Update title (CR or Admin only)
+  const authCohortKey = auth.cohort_key || makeCohortKey(auth.department, auth.semester, auth.division);
+
+  // CR Board: Update title (CR for their cohort, or Admin for any cohort)
   if (method === "PATCH" && urlPath === "/api/cr/title") {
     if (auth.role !== "cr" && auth.role !== "admin") {
       return sendJson(res, req, 403, { error: "Only the Class Representative or Admin can rename the board." });
@@ -1156,11 +1555,20 @@ async function handleApi(req, res, urlPath) {
     const body = await readJsonBody(req);
     const title = String(body.title || "").trim().slice(0, 80);
     if (!title) return sendJson(res, req, 400, { error: "Board title cannot be empty." });
-    db.prepare(`UPDATE cr_board_meta SET title = ? WHERE id = 1`).run(title);
-    return sendJson(res, req, 200, { crBoard: getCrBoardPayload() });
+    const targetKey = (auth.role === "admin" && body.cohortKey) ? String(body.cohortKey).trim() : authCohortKey;
+    const cohortOwner = db.prepare(`SELECT department, semester, division FROM users WHERE cohort_key = ? AND role != 'admin' LIMIT 1`).get(targetKey);
+    const deptLabel = cohortOwner?.department || auth.department;
+    const semLabel = cohortOwner?.semester || auth.semester;
+    const divLabel = cohortOwner?.division || auth.division || "Div A";
+    db.prepare(`
+      INSERT INTO cohort_boards (cohort_key, department, semester, division, title)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(cohort_key) DO UPDATE SET title = excluded.title
+    `).run(targetKey, deptLabel, semLabel, divLabel, title);
+    return sendJson(res, req, 200, { crBoard: getCrBoardPayload(targetKey, deptLabel, semLabel, divLabel) });
   }
 
-  // CR Board: Upload PDF (ONLY the single Class Representative)
+  // CR Board: Upload PDF (CR for their own cohort only)
   if (method === "POST" && urlPath === "/api/cr/pdfs") {
     if (auth.role !== "cr") {
       return sendJson(res, req, 403, { error: "Only the Admin-assigned Class Representative can upload PDFs." });
@@ -1172,11 +1580,19 @@ async function handleApi(req, res, urlPath) {
       return sendJson(res, req, 400, { error: "Uploaded file must be a valid PDF (%PDF- header check failed)." });
     }
     const pdfId = crypto.randomUUID();
-    fs.writeFileSync(path.join(PDF_DIR, `${pdfId}.pdf`), buf);
+    const targetPath = path.resolve(PDF_DIR, `${pdfId}.pdf`);
+    if (!targetPath.startsWith(PDF_DIR + path.sep)) {
+      return sendJson(res, req, 400, { error: "Invalid PDF path." });
+    }
+    fs.writeFileSync(targetPath, buf);
+    db.prepare(`
+      INSERT INTO cr_pdf_uploads (pdf_id, cohort_key, owner_id, pdf_name, pdf_size, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(pdfId, authCohortKey, auth.id, safeName, buf.length, new Date().toISOString());
     return sendJson(res, req, 201, { pdfId, pdfName: safeName, pdfSize: buf.length });
   }
 
-  // CR Board: Serve PDF securely (Any authenticated user)
+  // CR Board: Serve PDF securely (Strictly scoped to matching cohort or Admin)
   if (method === "GET" && urlPath.startsWith("/api/cr/pdfs/")) {
     const rest = urlPath.slice("/api/cr/pdfs/".length);
     const isDownloadPath = rest.endsWith("/download");
@@ -1184,12 +1600,20 @@ async function handleApi(req, res, urlPath) {
     if (!/^[0-9a-fA-F-]{36}$/.test(pdfId)) {
       return sendJson(res, req, 400, { error: "Invalid PDF ID." });
     }
-    const note = db.prepare(`SELECT pdf_name FROM cr_notes WHERE pdf_id = ? LIMIT 1`).get(pdfId);
-    const filePath = path.join(PDF_DIR, `${pdfId}.pdf`);
-    if (!fs.existsSync(filePath)) {
+    const note = db.prepare(`SELECT pdf_name, cohort_key FROM cr_notes WHERE pdf_id = ? LIMIT 1`).get(pdfId);
+    const upload = !note ? db.prepare(`SELECT pdf_name, cohort_key FROM cr_pdf_uploads WHERE pdf_id = ? LIMIT 1`).get(pdfId) : null;
+    const owner = note || upload;
+    if (!owner) {
       return sendJson(res, req, 404, { error: "PDF file not found." });
     }
-    const fname = (note?.pdf_name || "class-notes.pdf").replace(/"/g, "");
+    if (auth.role !== "admin" && owner.cohort_key !== authCohortKey) {
+      return sendJson(res, req, 403, { error: "You do not have access to this branch's PDF." });
+    }
+    const filePath = path.resolve(PDF_DIR, `${pdfId}.pdf`);
+    if (!filePath.startsWith(PDF_DIR + path.sep) || !fs.existsSync(filePath)) {
+      return sendJson(res, req, 404, { error: "PDF file not found." });
+    }
+    const fname = (owner.pdf_name || "class-notes.pdf").replace(/"/g, "");
     setSecurityHeaders(res, req);
     res.writeHead(200, {
       "Content-Type": "application/pdf",
@@ -1199,7 +1623,7 @@ async function handleApi(req, res, urlPath) {
     return;
   }
 
-  // CR Board: Create Note (ONLY the single Class Representative)
+  // CR Board: Create Note (CR for their own cohort only)
   if (method === "POST" && urlPath === "/api/cr/notes") {
     if (auth.role !== "cr") {
       return sendJson(res, req, 403, { error: "Only the Admin-assigned Class Representative can post notes." });
@@ -1215,26 +1639,34 @@ async function handleApi(req, res, urlPath) {
     const rawDue = String(body.dueDate || "").trim();
     const dueDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDue) ? rawDue : "";
     const pdfId = typeof body.pdfId === "string" && /^[0-9a-fA-F-]{36}$/.test(body.pdfId) ? body.pdfId : null;
-    const pdfName = pdfId ? String(body.pdfName || "notes.pdf").slice(0, 120) : "";
-    const pdfSize = pdfId ? Math.max(0, Number(body.pdfSize || 0)) : 0;
+    let pdfName = "";
+    let pdfSize = 0;
+    if (pdfId) {
+      const uploaded = db.prepare(`SELECT cohort_key, pdf_name, pdf_size FROM cr_pdf_uploads WHERE pdf_id = ? LIMIT 1`).get(pdfId);
+      if (!uploaded || uploaded.cohort_key !== authCohortKey) {
+        return sendJson(res, req, 403, { error: "PDF attachment does not belong to your class." });
+      }
+      pdfName = String(uploaded.pdf_name || body.pdfName || "notes.pdf").slice(0, 120);
+      pdfSize = Math.max(0, Number(uploaded.pdf_size || body.pdfSize || 0));
+    }
     const nowIso = new Date().toISOString();
 
     const noteId = uid("note");
     db.prepare(`
-      INSERT INTO cr_notes (id, title, subject_tag, body, pinned, author_id, author_name, pdf_id, pdf_name, pdf_size, link_url, due_date, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(noteId, title, subjectTag, noteBody, pinned, auth.id, auth.name, pdfId, pdfName, pdfSize, linkUrl, dueDate, nowIso, nowIso);
+      INSERT INTO cr_notes (id, cohort_key, title, subject_tag, body, pinned, author_id, author_name, pdf_id, pdf_name, pdf_size, link_url, due_date, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(noteId, authCohortKey, title, subjectTag, noteBody, pinned, auth.id, auth.name, pdfId, pdfName, pdfSize, linkUrl, dueDate, nowIso, nowIso);
 
-    return sendJson(res, req, 201, { crBoard: getCrBoardPayload() });
+    return sendJson(res, req, 201, { crBoard: getCrBoardPayload(authCohortKey, auth.department, auth.semester) });
   }
 
-  // CR Board: Update / Pin / Edit Note (CR only)
+  // CR Board: Update / Pin / Edit Note (CR of same cohort only)
   if (method === "PATCH" && urlPath.startsWith("/api/cr/notes/")) {
     if (auth.role !== "cr") {
       return sendJson(res, req, 403, { error: "Only the Class Representative can edit notes." });
     }
     const noteId = urlPath.slice("/api/cr/notes/".length);
-    const existing = db.prepare(`SELECT * FROM cr_notes WHERE id = ?`).get(noteId);
+    const existing = db.prepare(`SELECT * FROM cr_notes WHERE id = ? AND cohort_key = ?`).get(noteId, authCohortKey);
     if (!existing) return sendJson(res, req, 404, { error: "Note not found." });
 
     const body = await readJsonBody(req);
@@ -1257,37 +1689,41 @@ async function handleApi(req, res, urlPath) {
     db.prepare(`
       UPDATE cr_notes
       SET title = ?, subject_tag = ?, body = ?, link_url = ?, due_date = ?, pinned = ?, updated_at = ?
-      WHERE id = ?
-    `).run(title, subjectTag, noteBody, linkUrl, dueDate, pinned, nowIso, noteId);
-    return sendJson(res, req, 200, { crBoard: getCrBoardPayload() });
+      WHERE id = ? AND cohort_key = ?
+    `).run(title, subjectTag, noteBody, linkUrl, dueDate, pinned, nowIso, noteId, authCohortKey);
+    return sendJson(res, req, 200, { crBoard: getCrBoardPayload(authCohortKey, auth.department, auth.semester) });
   }
 
-  // CR Board: Delete Note (CR or Admin)
+  // CR Board: Delete Note (CR of same cohort or Admin)
   if (method === "DELETE" && urlPath.startsWith("/api/cr/notes/")) {
     if (auth.role !== "cr" && auth.role !== "admin") {
       return sendJson(res, req, 403, { error: "Forbidden." });
     }
     const noteId = urlPath.slice("/api/cr/notes/".length);
-    const existing = db.prepare(`SELECT pdf_id FROM cr_notes WHERE id = ?`).get(noteId);
+    const existing = db.prepare(`SELECT pdf_id, cohort_key FROM cr_notes WHERE id = ?`).get(noteId);
     if (!existing) return sendJson(res, req, 404, { error: "Note not found." });
+    if (auth.role !== "admin" && existing.cohort_key !== authCohortKey) {
+      return sendJson(res, req, 403, { error: "You can only delete notes from your own class board." });
+    }
 
     db.prepare(`DELETE FROM cr_notes WHERE id = ?`).run(noteId);
     if (existing.pdf_id) {
-      const p = path.join(PDF_DIR, `${existing.pdf_id}.pdf`);
-      if (fs.existsSync(p)) fs.unlinkSync(p);
+      db.prepare(`DELETE FROM cr_pdf_uploads WHERE pdf_id = ?`).run(existing.pdf_id);
+      const p = path.resolve(PDF_DIR, `${path.basename(existing.pdf_id)}.pdf`);
+      if (p.startsWith(PDF_DIR + path.sep) && fs.existsSync(p)) fs.unlinkSync(p);
     }
-    return sendJson(res, req, 200, { crBoard: getCrBoardPayload() });
+    return sendJson(res, req, 200, { crBoard: getCrBoardPayload(existing.cohort_key, auth.department, auth.semester) });
   }
 
-  // Class Timetable: Serve current CR-uploaded photo (Any authenticated user)
+  // Class Timetable: Serve current CR-uploaded photo for the caller's cohort
   if (method === "GET" && urlPath === "/api/timetable/photo") {
-    const row = db.prepare(`SELECT image_file, image_mime FROM class_timetable WHERE id = 1`).get();
+    const row = db.prepare(`SELECT image_file, image_mime FROM cohort_timetables WHERE cohort_key = ?`).get(authCohortKey);
     if (!row?.image_file) {
-      return sendJson(res, req, 404, { error: "No timetable photo uploaded yet." });
+      return sendJson(res, req, 404, { error: "No timetable photo uploaded yet for your branch and semester." });
     }
     const safeFile = path.basename(row.image_file);
-    const filePath = path.join(TIMETABLE_DIR, safeFile);
-    if (!fs.existsSync(filePath)) {
+    const filePath = path.resolve(TIMETABLE_DIR, safeFile);
+    if (!filePath.startsWith(TIMETABLE_DIR + path.sep) || !fs.existsSync(filePath)) {
       return sendJson(res, req, 404, { error: "Timetable photo not found." });
     }
     setSecurityHeaders(res, req);
@@ -1299,7 +1735,7 @@ async function handleApi(req, res, urlPath) {
     return;
   }
 
-  // Class Timetable: CR uploads weekly photo -> Gemini extracts layout for the whole class
+  // Class Timetable: CR uploads weekly photo -> Gemini extracts layout for their cohort
   if (method === "POST" && urlPath === "/api/cr/timetable/photo") {
     if (auth.role !== "cr") {
       return sendJson(res, req, 403, { error: "Only the Admin-assigned Class Representative can update the weekly timetable photo." });
@@ -1333,18 +1769,22 @@ async function handleApi(req, res, urlPath) {
     const weekLabel = customLabel || extracted.weekLabel || "";
     const ext = mimeType === "image/png" ? "png" : mimeType === "image/webp" ? "webp" : "jpg";
     const fileName = `timetable-${crypto.randomUUID()}.${ext}`;
-    fs.writeFileSync(path.join(TIMETABLE_DIR, fileName), buf);
+    const targetPath = path.resolve(TIMETABLE_DIR, fileName);
+    if (!targetPath.startsWith(TIMETABLE_DIR + path.sep)) {
+      return sendJson(res, req, 400, { error: "Invalid file path." });
+    }
+    fs.writeFileSync(targetPath, buf);
 
-    const prev = db.prepare(`SELECT image_file FROM class_timetable WHERE id = 1`).get();
+    const prev = db.prepare(`SELECT image_file FROM cohort_timetables WHERE cohort_key = ?`).get(authCohortKey);
     if (prev?.image_file) {
-      const prevPath = path.join(TIMETABLE_DIR, path.basename(prev.image_file));
-      if (fs.existsSync(prevPath)) fs.unlinkSync(prevPath);
+      const prevPath = path.resolve(TIMETABLE_DIR, path.basename(prev.image_file));
+      if (prevPath.startsWith(TIMETABLE_DIR + path.sep) && fs.existsSync(prevPath)) fs.unlinkSync(prevPath);
     }
 
     db.prepare(`
-      INSERT INTO class_timetable (id, week_label, slots_json, image_file, image_mime, updated_by_id, updated_by_name, updated_at)
-      VALUES (1, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET
+      INSERT INTO cohort_timetables (cohort_key, week_label, slots_json, image_file, image_mime, updated_by_id, updated_by_name, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(cohort_key) DO UPDATE SET
         week_label = excluded.week_label,
         slots_json = excluded.slots_json,
         image_file = excluded.image_file,
@@ -1353,6 +1793,7 @@ async function handleApi(req, res, urlPath) {
         updated_by_name = excluded.updated_by_name,
         updated_at = excluded.updated_at
     `).run(
+      authCohortKey,
       weekLabel,
       JSON.stringify(extracted.slots),
       fileName,
@@ -1362,60 +1803,7 @@ async function handleApi(req, res, urlPath) {
       new Date().toISOString()
     );
 
-    return sendJson(res, req, 200, { classTimetable: getClassTimetablePayload() });
-  }
-
-  // Class Timetable: CR can edit, add, or delete scanned slots directly
-  if (method === "PUT" && urlPath === "/api/cr/timetable/slots") {
-    if (auth.role !== "cr") {
-      return sendJson(res, req, 403, { error: "Only the Class Representative can edit timetable slots." });
-    }
-    const body = await readJsonBody(req);
-    if (!Array.isArray(body.slots)) {
-      return sendJson(res, req, 400, { error: "Slots must be an array." });
-    }
-    const timeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
-    const cleanSlots = body.slots.slice(0, 120).map((slot) => {
-      const subjectName = typeof slot?.subjectName === "string" ? slot.subjectName.trim().slice(0, 80) : "";
-      if (!subjectName) return null;
-      const startTime = typeof slot?.startTime === "string" && timeRe.test(slot.startTime) ? slot.startTime : "09:00";
-      const endTime = typeof slot?.endTime === "string" && timeRe.test(slot.endTime) ? slot.endTime : "10:00";
-      return {
-        id: typeof slot?.id === "string" && slot.id.trim() ? slot.id.trim().slice(0, 80) : uid("slot"),
-        day: clamp(Math.round(Number(slot?.day ?? 0)), 0, 6),
-        startTime,
-        endTime,
-        subjectName,
-        sessionType: typeof slot?.sessionType === "string" && slot.sessionType.trim() ? slot.sessionType.trim().slice(0, 40) : "Lecture",
-        room: typeof slot?.room === "string" ? slot.room.trim().slice(0, 40) : ""
-      };
-    }).filter(Boolean);
-
-    const existing = db.prepare(`SELECT week_label, image_file, image_mime FROM class_timetable WHERE id = 1`).get();
-    const weekLabel = body.weekLabel !== undefined
-      ? String(body.weekLabel || "").trim().slice(0, 80)
-      : (existing?.week_label || "");
-
-    db.prepare(`
-      INSERT INTO class_timetable (id, week_label, slots_json, image_file, image_mime, updated_by_id, updated_by_name, updated_at)
-      VALUES (1, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET
-        week_label = excluded.week_label,
-        slots_json = excluded.slots_json,
-        updated_by_id = excluded.updated_by_id,
-        updated_by_name = excluded.updated_by_name,
-        updated_at = excluded.updated_at
-    `).run(
-      weekLabel,
-      JSON.stringify(cleanSlots),
-      existing?.image_file || null,
-      existing?.image_mime || null,
-      auth.id,
-      auth.name,
-      new Date().toISOString()
-    );
-
-    return sendJson(res, req, 200, { classTimetable: getClassTimetablePayload() });
+    return sendJson(res, req, 200, { classTimetable: getClassTimetablePayload(authCohortKey) });
   }
 
   return sendJson(res, req, 404, { error: "API route not found." });
@@ -1445,7 +1833,7 @@ async function handleSecretAdminRoute(req, res, urlPath) {
   }
 
   if (method === "GET" && subPath === "/api/me") {
-    const auth = getAuthContext(req, "cp_admin_session");
+    const auth = getAuthContext(req, "cp_admin_session", true);
     if (!auth || auth.role !== "admin") {
       return sendJson(res, req, 200, { authenticated: false });
     }
@@ -1453,6 +1841,9 @@ async function handleSecretAdminRoute(req, res, urlPath) {
   }
 
   if (method === "POST" && subPath === "/api/login") {
+    if (!isSameOriginIfPresent(req)) {
+      return sendJson(res, req, 403, { error: "Invalid request origin." });
+    }
     if (!checkRateLimit(`admin-login:${clientIp || "unknown"}`, 15, 15 * 60 * 1000)) {
       return sendJson(res, req, 429, { error: "Too many login attempts." });
     }
@@ -1465,58 +1856,228 @@ async function handleSecretAdminRoute(req, res, urlPath) {
     }
     const session = createUserSession(user.id);
     setSessionCookie(res, req, session.rawToken, session.maxAgeSec, "cp_admin_session", ADMIN_PATH);
-    return sendJson(res, req, 200, { authenticated: true, csrfToken: session.csrfToken });
+    return sendJson(res, req, 200, {
+      authenticated: true,
+      csrfToken: session.csrfToken,
+      sessionToken: session.rawToken
+    });
   }
 
   if (method === "POST" && subPath === "/api/logout") {
+    if (!isSameOriginIfPresent(req)) {
+      return sendJson(res, req, 403, { error: "Invalid request origin." });
+    }
     const cookies = parseCookies(req);
     if (cookies.cp_admin_session) {
       db.prepare(`DELETE FROM sessions WHERE token_hash = ?`).run(sha256(cookies.cp_admin_session));
+    }
+    const bearer = getBearerToken(req);
+    if (bearer) {
+      db.prepare(`DELETE FROM sessions WHERE token_hash = ?`).run(sha256(bearer));
     }
     clearSessionCookie(res, req, "cp_admin_session", ADMIN_PATH);
     return sendJson(res, req, 200, { ok: true });
   }
 
-  const auth = getAuthContext(req, "cp_admin_session");
+  const auth = getAuthContext(req, "cp_admin_session", true);
   if (!auth || auth.role !== "admin") {
     return sendJson(res, req, 401, { error: "Admin authentication required." });
   }
-  if (["POST", "PUT", "PATCH", "DELETE"].includes(method) && !requireCsrf(req, auth)) {
-    return sendJson(res, req, 403, { error: "Invalid or missing CSRF token." });
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
+    if (!isSameOriginIfPresent(req)) {
+      return sendJson(res, req, 403, { error: "Invalid request origin." });
+    }
+    if (!requireCsrf(req, auth)) {
+      return sendJson(res, req, 403, { error: "Invalid or missing CSRF token." });
+    }
   }
 
   if (method === "GET" && subPath === "/api/users") {
     const users = db.prepare(`
-      SELECT id, roll_no, email, name, department, semester, role, signup_ip, created_at
+      SELECT id, roll_no, email, name, department, semester, division, cohort_key, role, signup_ip, created_at
       FROM users
-      ORDER BY CASE role WHEN 'admin' THEN 0 WHEN 'cr' THEN 1 ELSE 2 END, created_at ASC
+      ORDER BY CASE role WHEN 'admin' THEN 0 WHEN 'cr' THEN 1 ELSE 2 END, department COLLATE NOCASE ASC, semester COLLATE NOCASE ASC, division COLLATE NOCASE ASC, created_at ASC
     `).all();
-    return sendJson(res, req, 200, { users });
+    const cohortMap = new Map();
+    for (const u of users) {
+      if (u.role === "admin") continue;
+      const div = u.division || "Div A";
+      const key = u.cohort_key || makeCohortKey(u.department, u.semester, div);
+      if (!cohortMap.has(key)) {
+        const tt = db.prepare(`SELECT image_file FROM cohort_timetables WHERE cohort_key = ?`).get(key);
+        const noteCount = db.prepare(`SELECT COUNT(*) AS c FROM cr_notes WHERE cohort_key = ?`).get(key)?.c || 0;
+        cohortMap.set(key, {
+          cohortKey: key,
+          department: u.department,
+          semester: u.semester,
+          division: div,
+          label: formatCohortLabel(u.department, u.semester, div),
+          studentCount: 0,
+          crName: "",
+          crId: "",
+          hasTimetable: Boolean(tt?.image_file),
+          noteCount
+        });
+      }
+      const entry = cohortMap.get(key);
+      entry.studentCount += 1;
+      if (u.role === "cr") {
+        entry.crName = u.name;
+        entry.crId = u.id;
+      }
+    }
+    const cohorts = Array.from(cohortMap.values()).sort((a, b) => a.label.localeCompare(b.label));
+    return sendJson(res, req, 200, {
+      users,
+      cohorts,
+      branches: getBranchesList(),
+      divisions: getDivisionsList(),
+      semesters: DEFAULT_SEMESTERS
+    });
   }
 
+  // Admin: Manage branches catalog
+  if (method === "POST" && subPath === "/api/branches") {
+    const body = await readJsonBody(req);
+    const code = String(body.code || "").trim().replace(/\s+/g, " ").slice(0, 24);
+    const name = String(body.name || code).trim().replace(/\s+/g, " ").slice(0, 80);
+    if (!code || !/^[A-Za-z0-9 &.+/\-]+$/.test(code)) {
+      return sendJson(res, req, 400, { error: "Enter a valid branch code (letters, numbers, &, -, /)." });
+    }
+    db.prepare(`
+      INSERT INTO branches (code, name, created_at)
+      VALUES (?, ?, ?)
+      ON CONFLICT(code) DO UPDATE SET name = excluded.name
+    `).run(code, name || code, new Date().toISOString());
+    return sendJson(res, req, 201, { branches: getBranchesList() });
+  }
+
+  if (method === "DELETE" && subPath.startsWith("/api/branches/")) {
+    const code = decodeURIComponent(subPath.slice("/api/branches/".length)).trim();
+    if (!code) return sendJson(res, req, 400, { error: "Branch code required." });
+    db.prepare(`DELETE FROM branches WHERE code = ? COLLATE NOCASE`).run(code);
+    return sendJson(res, req, 200, { branches: getBranchesList() });
+  }
+
+  // Admin: Manage divisions catalog
+  if (method === "POST" && subPath === "/api/divisions") {
+    const body = await readJsonBody(req);
+    const name = normalizeDivision(body.name || "");
+    if (!name || !/^[A-Za-z0-9 &\-]+$/.test(name)) {
+      return sendJson(res, req, 400, { error: "Enter a valid division name (e.g. Div A, Div E)." });
+    }
+    db.prepare(`INSERT OR IGNORE INTO divisions (name, created_at) VALUES (?, ?)`).run(name, new Date().toISOString());
+    return sendJson(res, req, 201, { divisions: getDivisionsList() });
+  }
+
+  if (method === "DELETE" && subPath.startsWith("/api/divisions/")) {
+    const name = decodeURIComponent(subPath.slice("/api/divisions/".length)).trim();
+    if (!name) return sendJson(res, req, 400, { error: "Division name required." });
+    db.prepare(`DELETE FROM divisions WHERE name = ? COLLATE NOCASE`).run(name);
+    return sendJson(res, req, 200, { divisions: getDivisionsList() });
+  }
+
+  // Admin: Assign CR strictly within the target user's Branch + Semester + Division cohort
   if (method === "POST" && subPath === "/api/assign-cr") {
     const body = await readJsonBody(req);
     const targetUserId = String(body.userId || "").trim();
-    const target = db.prepare(`SELECT id, role, name FROM users WHERE id = ?`).get(targetUserId);
+    const target = db.prepare(`SELECT id, role, name, department, semester, division, cohort_key FROM users WHERE id = ?`).get(targetUserId);
     if (!target) return sendJson(res, req, 404, { error: "Target user not found." });
     if (target.role === "admin") return sendJson(res, req, 400, { error: "Admin account cannot be assigned CR." });
+    const div = target.division || "Div A";
+    const targetCohortKey = target.cohort_key || makeCohortKey(target.department, target.semester, div);
 
     db.exec("BEGIN IMMEDIATE;");
     try {
-      db.prepare(`UPDATE users SET role = 'student' WHERE role = 'cr'`).run();
-      db.prepare(`UPDATE users SET role = 'cr' WHERE id = ?`).run(targetUserId);
+      db.prepare(`UPDATE users SET role = 'student' WHERE role = 'cr' AND cohort_key = ?`).run(targetCohortKey);
+      db.prepare(`UPDATE users SET role = 'cr', cohort_key = ? WHERE id = ?`).run(targetCohortKey, targetUserId);
       db.exec("COMMIT;");
     } catch (err) {
       db.exec("ROLLBACK;");
       throw err;
     }
 
-    return sendJson(res, req, 200, { ok: true, assignedName: target.name });
+    return sendJson(res, req, 200, {
+      ok: true,
+      assignedName: target.name,
+      cohortLabel: formatCohortLabel(target.department, target.semester, div)
+    });
   }
 
+  // Admin: Revoke CR for a single user or a single cohort
   if (method === "POST" && subPath === "/api/revoke-cr") {
-    db.prepare(`UPDATE users SET role = 'student' WHERE role = 'cr'`).run();
-    return sendJson(res, req, 200, { ok: true });
+    const body = await readJsonBody(req);
+    const userId = String(body.userId || "").trim();
+    const cohortKey = String(body.cohortKey || "").trim();
+    if (userId) {
+      const resInfo = db.prepare(`UPDATE users SET role = 'student' WHERE id = ? AND role = 'cr'`).run(userId);
+      return sendJson(res, req, 200, { ok: true, revoked: resInfo.changes });
+    }
+    if (cohortKey) {
+      const resInfo = db.prepare(`UPDATE users SET role = 'student' WHERE cohort_key = ? AND role = 'cr'`).run(cohortKey);
+      return sendJson(res, req, 200, { ok: true, revoked: resInfo.changes });
+    }
+    return sendJson(res, req, 400, { error: "Specify which Class Rep to revoke." });
+  }
+
+  // Admin: Correct a student's branch / division (only when chosen wrong) or update semester
+  if (method === "PATCH" && /^\/api\/users\/[^/]+\/cohort$/.test(subPath)) {
+    const targetUserId = decodeURIComponent(subPath.split("/")[3] || "");
+    const target = db.prepare(`SELECT id, role, name, department, semester, division, cohort_key FROM users WHERE id = ?`).get(targetUserId);
+    if (!target) return sendJson(res, req, 404, { error: "Account not found." });
+    if (target.role === "admin") return sendJson(res, req, 400, { error: "Admin account cannot be moved." });
+    const body = await readJsonBody(req);
+    const prevDiv = target.division || "Div A";
+    const department = body.department !== undefined ? resolveBranchCode(body.department || "") : target.department;
+    if (!department) return sendJson(res, req, 400, { error: "Select a valid branch." });
+    const division = body.division !== undefined ? resolveDivisionName(body.division || "") : prevDiv;
+    if (!division) return sendJson(res, req, 400, { error: "Select a valid division." });
+    const semester = normalizeSemesterLabel(body.semester || target.semester);
+
+    const lockedFieldChanged =
+      department.toLowerCase() !== String(target.department).toLowerCase() ||
+      division.toLowerCase() !== String(prevDiv).toLowerCase();
+    if (lockedFieldChanged && body.confirmedMistake !== true) {
+      return sendJson(res, req, 400, { error: "Please confirm that the student selected the wrong branch or division." });
+    }
+
+    const reason = String(body.reason || "").trim().slice(0, 200);
+    const oldCohortKey = target.cohort_key || makeCohortKey(target.department, target.semester, prevDiv);
+    const nextCohortKey = makeCohortKey(department, semester, division);
+    const changed = nextCohortKey !== oldCohortKey;
+    const nextRole = (changed && target.role === "cr") ? "student" : target.role;
+
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+      db.prepare(`
+        UPDATE users SET department = ?, semester = ?, division = ?, cohort_key = ?, role = ? WHERE id = ?
+      `).run(department, semester, division, nextCohortKey, nextRole, targetUserId);
+      if (lockedFieldChanged) {
+        db.prepare(`
+          INSERT INTO cohort_correction_logs (id, user_id, old_label, new_label, reason, corrected_at)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `).run(
+          uid("corr"),
+          targetUserId,
+          formatCohortLabel(target.department, target.semester, prevDiv),
+          formatCohortLabel(department, semester, division),
+          reason || "Wrong branch/division selected at sign-up",
+          new Date().toISOString()
+        );
+      }
+      db.exec("COMMIT;");
+    } catch (err) {
+      db.exec("ROLLBACK;");
+      throw err;
+    }
+
+    return sendJson(res, req, 200, {
+      ok: true,
+      name: target.name,
+      cohortLabel: formatCohortLabel(department, semester, division),
+      crRevoked: changed && target.role === "cr",
+      lockedFieldChanged
+    });
   }
 
   // Admin: Reset a student/CR password (revokes their existing sessions immediately)

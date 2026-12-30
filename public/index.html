@@ -86,14 +86,32 @@
         </label>
         <div class="field-row">
           <label class="field-group">
-            <span class="field-label">Department</span>
-            <input type="text" id="reg-dept" class="field-input" maxlength="60" placeholder="Computer Science" />
+            <span class="field-label">Branch (permanent)</span>
+            <select id="reg-dept" class="field-select" required>
+              <option value="">Select branch</option>
+            </select>
           </label>
           <label class="field-group">
-            <span class="field-label">Semester</span>
-            <input type="text" id="reg-sem" class="field-input" maxlength="60" value="Semester 1" />
+            <span class="field-label">Division (permanent)</span>
+            <select id="reg-div" class="field-select" required>
+              <option value="">Select division</option>
+            </select>
           </label>
         </div>
+        <label class="field-group">
+          <span class="field-label">Semester</span>
+          <select id="reg-sem" class="field-select" required>
+            <option value="Semester 1">Semester 1</option>
+            <option value="Semester 2">Semester 2</option>
+            <option value="Semester 3">Semester 3</option>
+            <option value="Semester 4">Semester 4</option>
+            <option value="Semester 5">Semester 5</option>
+            <option value="Semester 6">Semester 6</option>
+            <option value="Semester 7">Semester 7</option>
+            <option value="Semester 8">Semester 8</option>
+          </select>
+        </label>
+        <p class="overview-sub cohort-hint">Double-check your branch and division — they stay locked after sign-up. Only an admin can fix them if chosen wrong.</p>
         <label class="field-group">
           <span class="field-label">Password (min 8 characters)</span>
           <span class="password-wrap">
@@ -126,23 +144,6 @@
           <div id="sync-indicator" class="sync-indicator" aria-live="polite">
             <span class="sync-dot" aria-hidden="true"></span>
             <span class="sync-label">Synced</span>
-          </div>
-
-          <div class="notif-wrap">
-            <button type="button" id="notif-btn" class="notif-btn" aria-label="Alerts and deadlines" aria-expanded="false" title="Alerts & deadlines">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
-                <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
-              </svg>
-              <span id="notif-count" class="notif-badge" hidden>0</span>
-            </button>
-            <div id="notif-popover" class="notif-popover" hidden>
-              <div class="notif-pop-head">
-                <strong>Alerts &amp; Deadlines</strong>
-                <button type="button" id="notif-mark-read" class="text-link-btn">Mark read</button>
-              </div>
-              <div id="notif-list" class="notif-list"></div>
-            </div>
           </div>
 
           <button type="button" id="install-app-btn" class="btn btn-secondary btn-xs install-btn" hidden>Install</button>
@@ -205,14 +206,20 @@
         </label>
         <div class="field-row">
           <label class="field-group">
-            <span class="field-label">Department</span>
-            <input type="text" id="prof-dept" class="field-input" maxlength="60" />
+            <span class="field-label">Branch (locked)</span>
+            <select id="prof-dept" class="field-select" disabled aria-readonly="true"></select>
           </label>
           <label class="field-group">
-            <span class="field-label">Semester</span>
-            <input type="text" id="prof-sem" class="field-input" maxlength="60" />
+            <span class="field-label">Division (locked)</span>
+            <select id="prof-div" class="field-select" disabled aria-readonly="true"></select>
           </label>
         </div>
+        <label class="field-group">
+          <span class="field-label">Semester</span>
+          <select id="prof-sem" class="field-select" required></select>
+        </label>
+        <p id="prof-cohort-hint" class="overview-sub cohort-hint">Branch and division stay locked after sign-up — ask your admin only if you selected the wrong one. Changing semester switches your Timetable and Class Rep Board.</p>
+        <div id="prof-div-promote-warn" class="auth-error" hidden></div>
         <label class="field-group">
           <span class="field-label">Default Target %</span>
           <input type="number" id="prof-target" class="field-input" min="0" max="100" />
@@ -229,53 +236,6 @@
           <button type="submit" class="btn btn-primary btn-sm">Save Profile</button>
         </div>
       </form>
-
-      <div class="profile-divider"></div>
-      <div class="profile-subhead">Change Password</div>
-      <div id="pw-change-msg" class="auth-error" hidden></div>
-      <form id="pw-change-form" class="auth-form">
-        <label class="field-group">
-          <span class="field-label">Current Password</span>
-          <input type="password" id="pw-current" class="field-input" required autocomplete="current-password" placeholder="Enter current password" />
-        </label>
-        <div class="field-row">
-          <label class="field-group">
-            <span class="field-label">New Password (min 8 chars)</span>
-            <input type="password" id="pw-new" class="field-input" required minlength="8" maxlength="128" autocomplete="new-password" placeholder="New password" />
-          </label>
-          <label class="field-group">
-            <span class="field-label">Confirm New Password</span>
-            <input type="password" id="pw-confirm" class="field-input" required minlength="8" maxlength="128" autocomplete="new-password" placeholder="Confirm password" />
-          </label>
-        </div>
-        <div class="modal-actions">
-          <button type="submit" id="pw-change-btn" class="btn btn-secondary btn-sm">Update Password</button>
-        </div>
-      </form>
-
-      <div class="profile-divider"></div>
-      <div class="profile-subhead-row">
-        <span class="profile-subhead">Semester Archive</span>
-        <button type="button" id="toggle-archive-form-btn" class="btn btn-secondary btn-xs">Start New Semester</button>
-      </div>
-      <p class="overview-sub" style="margin-bottom:10px;">
-        Save a snapshot of your current attendance before resetting counts for a new term.
-      </p>
-      <form id="archive-new-form" class="auth-form archive-new-form" hidden>
-        <label class="field-group">
-          <span class="field-label">New Semester Name</span>
-          <input type="text" id="archive-next-sem" class="field-input" required maxlength="60" placeholder="e.g. Semester 2" />
-        </label>
-        <label class="check-row">
-          <input type="checkbox" id="archive-clear-subjects" />
-          <span>Also clear subject list (otherwise reset counts to 0/0)</span>
-        </label>
-        <div class="modal-actions">
-          <button type="button" id="cancel-archive-btn" class="btn btn-secondary btn-xs">Cancel</button>
-          <button type="submit" class="btn btn-primary btn-xs">Archive &amp; Reset</button>
-        </div>
-      </form>
-      <div id="archive-list" class="archive-list"></div>
     </div>
   </div>
 
@@ -402,60 +362,6 @@
       <div class="tt-photo-wrap">
         <img id="tt-photo-full" class="tt-photo-full" alt="Uploaded weekly class timetable" />
       </div>
-    </div>
-  </div>
-
-  <!-- ==================== CR Timetable Slot Editor Modal ==================== -->
-  <div id="tt-slot-modal" class="modal-backdrop" hidden>
-    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="tt-slot-modal-title">
-      <div class="modal-head">
-        <h2 id="tt-slot-modal-title" class="modal-title">Edit Class Slot</h2>
-        <button type="button" class="btn btn-secondary btn-xs" data-close-modal="tt-slot-modal">Close</button>
-      </div>
-      <div id="tt-slot-error" class="auth-error" hidden></div>
-      <form id="tt-slot-form" class="auth-form">
-        <input type="hidden" id="tt-slot-id" />
-        <label class="field-group">
-          <span class="field-label">Subject Name</span>
-          <input type="text" id="tt-slot-subject" class="field-input" required maxlength="80" placeholder="e.g. Data Structures" />
-        </label>
-        <div class="field-row">
-          <label class="field-group">
-            <span class="field-label">Day</span>
-            <select id="tt-slot-day" class="field-select">
-              <option value="0">Monday</option>
-              <option value="1">Tuesday</option>
-              <option value="2">Wednesday</option>
-              <option value="3">Thursday</option>
-              <option value="4">Friday</option>
-              <option value="5">Saturday</option>
-              <option value="6">Sunday</option>
-            </select>
-          </label>
-          <label class="field-group">
-            <span class="field-label">Session Type</span>
-            <input type="text" id="tt-slot-type" class="field-input" maxlength="40" list="session-type-presets" placeholder="Lecture" />
-          </label>
-        </div>
-        <div class="field-row">
-          <label class="field-group">
-            <span class="field-label">Start Time</span>
-            <input type="time" id="tt-slot-start" class="field-input" required value="09:00" />
-          </label>
-          <label class="field-group">
-            <span class="field-label">End Time</span>
-            <input type="time" id="tt-slot-end" class="field-input" required value="10:00" />
-          </label>
-        </div>
-        <label class="field-group">
-          <span class="field-label">Room (optional)</span>
-          <input type="text" id="tt-slot-room" class="field-input" maxlength="40" placeholder="e.g. Room 302" />
-        </label>
-        <div class="modal-actions">
-          <button type="button" id="tt-slot-delete-btn" class="btn btn-outline-danger btn-sm" hidden>Delete Class</button>
-          <button type="submit" id="tt-slot-submit-btn" class="btn btn-primary btn-sm">Save Class</button>
-        </div>
-      </form>
     </div>
   </div>
 

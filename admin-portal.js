@@ -30,8 +30,16 @@
     el.hidden = !msg;
   }
 
+  function formatRole(role) {
+    if (role === "cr") return "Class Rep";
+    if (role === "admin") return "Admin";
+    return "Student";
+  }
+
   async function loadUsers() {
     showErr("admin-msg", "");
+    const msgEl = document.getElementById("admin-msg");
+    msgEl.classList.remove("notice-ok");
     const res = await admFetch("/api/users");
     const tbody = document.getElementById("admin-users-tbody");
     tbody.replaceChildren();
@@ -40,33 +48,33 @@
       const tr = document.createElement("tr");
 
       const tdRoll = document.createElement("td");
+      tdRoll.className = "cell-mono";
       tdRoll.textContent = u.roll_no;
 
       const tdName = document.createElement("td");
       tdName.textContent = u.name;
 
       const tdDept = document.createElement("td");
-      tdDept.textContent = `${u.department} • ${u.semester}`;
+      tdDept.textContent = `${u.department} · ${u.semester}`;
 
       const tdRole = document.createElement("td");
       const badge = document.createElement("span");
       badge.className = `badge ${u.role === "cr" ? "badge-safe" : u.role === "admin" ? "badge-warn" : "badge-neutral"}`;
-      badge.textContent = u.role.toUpperCase();
+      badge.textContent = formatRole(u.role);
       tdRole.appendChild(badge);
 
       const tdEmail = document.createElement("td");
+      tdEmail.className = "cell-mono";
       tdEmail.textContent = u.email || "—";
 
       const tdAct = document.createElement("td");
-      tdAct.style.display = "flex";
-      tdAct.style.gap = "6px";
-      tdAct.style.alignItems = "center";
+      tdAct.className = "admin-actions-cell";
 
       if (u.role === "student") {
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "btn btn-primary btn-xs";
-        btn.textContent = "Assign Sole CR";
+        btn.className = "btn btn-secondary btn-xs";
+        btn.textContent = "Assign CR";
         btn.addEventListener("click", async () => {
           try {
             await admFetch("/api/assign-cr", { method: "POST", json: { userId: u.id } });
@@ -91,14 +99,14 @@
         });
         tdAct.appendChild(btn);
       } else {
-        tdAct.textContent = "Admin";
+        tdAct.textContent = "—";
       }
 
       if (u.role !== "admin") {
         const resetBtn = document.createElement("button");
         resetBtn.type = "button";
         resetBtn.className = "btn btn-secondary btn-xs";
-        resetBtn.textContent = "Reset Password";
+        resetBtn.textContent = "Reset password";
         resetBtn.addEventListener("click", () => openResetModal(u));
         tdAct.appendChild(resetBtn);
 
@@ -121,9 +129,7 @@
     const el = document.getElementById("admin-msg");
     el.textContent = msg;
     el.hidden = !msg;
-    el.style.background = isOk ? "var(--safe-bg)" : "";
-    el.style.color = isOk ? "var(--safe-text)" : "";
-    el.style.borderColor = isOk ? "rgba(52, 211, 153, 0.35)" : "";
+    el.classList.toggle("notice-ok", isOk);
   }
 
   function openResetModal(user) {
@@ -200,7 +206,7 @@
           json: { password }
         });
         closeResetModal();
-        showNotice(`Password reset for ${res.resetName} (${res.rollNo}). Existing sessions were signed out.`, true);
+        showNotice(`Password reset for ${res.resetName} (${res.rollNo})`, true);
       } catch (err) {
         showErr("adm-reset-error", err.message);
       }
@@ -215,7 +221,7 @@
         });
         closeDeleteModal();
         await loadUsers();
-        showNotice(`Deleted account ${res.deletedName}.`, true);
+        showNotice(`Deleted account ${res.deletedName}`, true);
       } catch (err) {
         showErr("adm-delete-error", err.message);
       }

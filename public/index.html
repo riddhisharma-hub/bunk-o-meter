@@ -1,14 +1,14 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark" data-bg-style="retro-dots" data-card-style="glass">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#08182d" />
+  <meta name="theme-color" content="#141415" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Bunk-o-Meter" />
-  <title>Bunk-o-Meter — Smart Attendance Manager</title>
+  <title>Bunk-o-Meter — Student Attendance</title>
   <meta name="description" content="Track lecture and lab attendance, weekly timetable, assignments, and your Class Rep PDF board." />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
@@ -16,32 +16,26 @@
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
-  <div class="funky-backdrop" aria-hidden="true">
-    <div class="funky-pattern"></div>
-    <div class="funky-blob blob-a"></div>
-    <div class="funky-blob blob-b"></div>
-  </div>
-
   <!-- ==================== Auth Gate ==================== -->
   <div id="auth-view" class="auth-wrap" hidden>
     <div class="auth-card">
       <div class="auth-brand">
         <div class="brand-badge" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
             <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
             <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
             <path d="m9 10 2 2 4-4" />
           </svg>
         </div>
         <div>
-          <span class="auth-eyebrow">Smart Attendance Manager</span>
+          <span class="auth-eyebrow">Attendance workspace</span>
           <h1 class="auth-title">Bunk-o-Meter</h1>
         </div>
       </div>
 
       <div class="auth-tabs" role="tablist">
-        <button type="button" id="tab-login" class="auth-tab active" role="tab" aria-selected="true" data-auth-tab="login">Sign In</button>
-        <button type="button" id="tab-register" class="auth-tab" role="tab" aria-selected="false" data-auth-tab="register">Create Account</button>
+        <button type="button" id="tab-login" class="auth-tab active" role="tab" aria-selected="true" data-auth-tab="login">Sign in</button>
+        <button type="button" id="tab-register" class="auth-tab" role="tab" aria-selected="false" data-auth-tab="register">Create account</button>
       </div>
 
       <div id="auth-error" class="auth-error" hidden></div>
@@ -49,32 +43,37 @@
       <!-- Sign In Form -->
       <form id="login-form" class="auth-form" autocomplete="on">
         <label class="field-group">
-          <span class="field-label">Email or Roll No</span>
+          <span class="field-label">Email or roll no</span>
           <input type="text" id="login-id" class="field-input" required autocomplete="username" placeholder="you@college.edu or CS21B001" />
         </label>
         <label class="field-group">
           <span class="field-label">Password</span>
           <span class="password-wrap">
-            <input type="password" id="login-password" class="field-input" required autocomplete="current-password" placeholder="Enter your password" />
-            <button type="button" class="pw-toggle" data-toggle-password="login-password" aria-label="Show password">Show</button>
+            <input type="password" id="login-password" class="field-input" required autocomplete="current-password" placeholder="Password" />
+            <button type="button" class="pw-toggle" data-toggle-password="login-password" aria-label="Show password" aria-pressed="false">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+            </button>
           </span>
         </label>
         <label class="check-row">
           <input type="checkbox" id="login-stay" />
           <span>Stay signed in (30 days)</span>
         </label>
-        <button type="submit" id="login-submit" class="btn btn-primary btn-lg">Sign In</button>
+        <button type="submit" id="login-submit" class="btn btn-primary btn-lg">Sign in</button>
       </form>
 
       <!-- Register Form -->
       <form id="register-form" class="auth-form" hidden autocomplete="on">
         <label class="field-group">
-          <span class="field-label">Full Name</span>
+          <span class="field-label">Full name</span>
           <input type="text" id="reg-name" class="field-input" required maxlength="60" placeholder="Aarav Sharma" />
         </label>
         <div class="field-row">
           <label class="field-group">
-            <span class="field-label">Roll No / Student ID</span>
+            <span class="field-label">Roll no</span>
             <input type="text" id="reg-roll" class="field-input" required maxlength="32" placeholder="CS21B042" />
           </label>
           <label class="field-group">
@@ -83,7 +82,7 @@
           </label>
         </div>
         <label class="field-group">
-          <span class="field-label">Email Address</span>
+          <span class="field-label">Email</span>
           <input type="email" id="reg-email" class="field-input" required maxlength="254" autocomplete="email" placeholder="you@college.edu" />
         </label>
         <div class="field-row">
@@ -99,11 +98,16 @@
         <label class="field-group">
           <span class="field-label">Password (min 8 characters)</span>
           <span class="password-wrap">
-            <input type="password" id="reg-password" class="field-input" required minlength="8" maxlength="128" autocomplete="new-password" placeholder="Create a strong password" />
-            <button type="button" class="pw-toggle" data-toggle-password="reg-password" aria-label="Show password">Show</button>
+            <input type="password" id="reg-password" class="field-input" required minlength="8" maxlength="128" autocomplete="new-password" placeholder="At least 8 characters" />
+            <button type="button" class="pw-toggle" data-toggle-password="reg-password" aria-label="Show password" aria-pressed="false">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+            </button>
           </span>
         </label>
-        <button type="submit" id="reg-submit" class="btn btn-primary btn-lg">Create Student Account</button>
+        <button type="submit" id="reg-submit" class="btn btn-primary btn-lg">Create account</button>
       </form>
     </div>
   </div>
@@ -208,14 +212,14 @@
         </label>
         <div class="reminder-pref-row">
           <div>
-            <div class="field-label">Deadline Reminders</div>
-            <div id="reminder-status-text" class="overview-sub" style="margin-top:2px;">Get notified when assignments or exams are due soon.</div>
+            <div class="field-label">Deadline reminders</div>
+            <div id="reminder-status-text" class="overview-sub">Get notified when assignments or exams are due soon.</div>
           </div>
           <button type="button" id="enable-reminders-btn" class="btn btn-secondary btn-xs">Enable</button>
         </div>
         <div class="modal-actions">
-          <button type="button" id="logout-btn" class="btn btn-outline-danger btn-sm">Log Out</button>
-          <button type="submit" class="btn btn-primary btn-sm">Save Profile</button>
+          <button type="button" id="logout-btn" class="btn btn-outline-danger btn-sm">Sign out</button>
+          <button type="submit" class="btn btn-primary btn-sm">Save profile</button>
         </div>
       </form>
     </div>
@@ -321,11 +325,11 @@
           <input type="file" id="tt-photo-input" class="field-input" accept="image/png,image/jpeg,image/webp" required />
         </label>
         <img id="tt-upload-preview" class="tt-preview-img" alt="Selected timetable preview" hidden />
-        <p class="overview-sub" style="margin:0;">
+        <p class="overview-sub">
           The photo is scanned automatically and converted into the weekly class layout for every student in the class.
         </p>
         <div class="modal-actions">
-          <button type="submit" id="tt-upload-submit" class="btn btn-primary btn-sm">Scan &amp; Publish Timetable</button>
+          <button type="submit" id="tt-upload-submit" class="btn btn-primary btn-sm">Scan and publish timetable</button>
         </div>
       </form>
     </div>
@@ -472,7 +476,7 @@
         <h2 id="ios-install-title" class="modal-title">Add to Home Screen</h2>
         <button type="button" class="btn btn-secondary btn-xs" data-close-modal="ios-install-modal">Close</button>
       </div>
-      <p class="overview-sub" style="margin:0 0 10px;line-height:1.6;">
+      <p class="overview-sub modal-copy-spaced">
         1. Tap the <strong>Share</strong> button in your Safari toolbar.<br />
         2. Scroll down and choose <strong>Add to Home Screen</strong>.<br />
         3. Tap <strong>Add</strong> to launch Bunk-o-Meter like an app.
